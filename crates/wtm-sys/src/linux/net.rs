@@ -139,10 +139,16 @@ pub fn connections() -> Result<Vec<Connection>> {
         .collect())
 }
 
-/// The process behind each of the sockets `wanted`. One shared by several
-/// (a server and the workers it forked) belongs to the one started first.
+/// Orders the processes that share a socket; the first one owns it. A server
+/// comes before the workers it forked later, and before systemd, which opens
+/// sockets on behalf of the services it starts (such as SSH's).
+fn rank(stat: &Stat, pid: u32) -> (bool, u64, u32) {
+    (stat.comm == b"systemd", stat.start, pid)
+}
+
+/// The process behind each of the sockets `wanted`.
 fn owners(wanted: &HashSet<u64>) -> Result<HashMap<u64, u32>> {
-    let mut owners: HashMap<u64, (u64, u32)> = HashMap::new();
+    let mut owners: HashMap<u64, (bool, u64, u32)> = HashMap::new();
     let mut buf = Vec::new();
     for pid in procfs::pids()? {
         let Ok(files) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
@@ -160,14 +166,14 @@ fn owners(wanted: &HashSet<u64>) -> Result<HashMap<u64, u32>> {
             continue;
         };
         for inode in held {
-            let candidate = (stat.start, pid);
+            let candidate = rank(&stat, pid);
             owners
                 .entry(inode)
                 .and_modify(|o| *o = candidate.min(*o))
                 .or_insert(candidate);
         }
     }
-    Ok(owners.into_iter().map(|(i, (_, pid))| (i, pid)).collect())
+    Ok(owners.into_iter().map(|(i, (.., pid))| (i, pid)).collect())
 }
 
 /// The inode in `socket:[12345]`.
@@ -234,6 +240,20 @@ mod tests {
         assert!(parse("sl local_address", Protocol::Tcp).is_none());
         assert_eq!(socket("socket:[42]"), Some(42));
         assert_eq!(socket("pipe:[42]"), None);
+    }
+
+    #[test]
+    fn a_shared_socket_belongs_to_the_server() {
+        let stat = |comm: &str, start: u64| {
+            let line = format!("1 ({comm}) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {start} 0 0");
+            Stat::parse(line.as_bytes()).unwrap()
+        };
+        let server = rank(&stat("sshd", 500), 40);
+        assert!(
+            server < rank(&stat("systemd", 1), 1),
+            "opened on its behalf"
+        );
+        assert!(server < rank(&stat("sshd", 900), 30), "a later worker");
     }
 
     #[test]

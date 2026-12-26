@@ -97,7 +97,8 @@ The columns keep their Windows meaning as far as Linux has it:
 
 `wtm ports` lists every port of the host. The program behind another user's
 port is known only to root (`?` otherwise), and ports inside containers are
-listed only where the host publishes them.
+listed only where the host publishes them. A port that systemd opened for a
+service shows the service once it runs, and `systemd` until then.
 
 ## Service
 

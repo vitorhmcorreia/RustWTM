@@ -211,10 +211,33 @@ pub fn port_uses(conns: &[Connection]) -> Vec<PortUse> {
             let key = (c.local.port(), Protocol::Tcp as u8, c.pid);
             if let Some(u) = uses.get_mut(&key) {
                 u.connections += 1;
+            } else if cfg!(target_os = "linux")
+                && let Some(u) = listener_for(&mut uses, c.local)
+            {
+                u.connections += 1;
             }
         }
     }
     uses.into_values().collect()
+}
+
+/// The TCP listener that `local`, the near end of a connection, came in
+/// through. Servers on Linux often hand each connection to a process of its
+/// own (sshd, smbd, PostgreSQL), so its PID does not lead there.
+fn listener_for(
+    uses: &mut BTreeMap<(u16, u8, u32), PortUse>,
+    local: std::net::SocketAddr,
+) -> Option<&mut PortUse> {
+    let tcp = Protocol::Tcp as u8;
+    uses.range_mut((local.port(), tcp, 0)..=(local.port(), tcp, u32::MAX))
+        .map(|(_, u)| u)
+        .filter(|u| {
+            u.addresses
+                .iter()
+                .any(|a| *a == local.ip() || a.is_unspecified())
+        })
+        // One listening on just this address goes before one on all.
+        .min_by_key(|u| !u.addresses.contains(&local.ip()))
 }
 
 /// The processes that hold `port` open for listening (TCP) or bound (UDP);
@@ -345,6 +368,31 @@ mod tests {
         assert_eq!(uses[3].known().unwrap().service, "PostgreSQL");
         assert_eq!(port_owners(&uses, 5353), [30, 31]);
         assert_eq!(port_owners(&uses, 9999), Vec::<u32>::new());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn connections_handed_to_other_processes_count_for_their_listener() {
+        let uses = port_uses(&[
+            tcp("0.0.0.0:22", TcpState::Listen, 10),
+            tcp("192.168.1.5:22", TcpState::Established, 900),
+            tcp("192.168.1.5:22", TcpState::Established, 901),
+            tcp("0.0.0.0:53", TcpState::Listen, 20),
+            tcp("127.0.0.53:53", TcpState::Listen, 21),
+            tcp("127.0.0.53:53", TcpState::Established, 902),
+            // Another address than the listener's, and no listener at all.
+            tcp("127.0.0.1:631", TcpState::Listen, 30),
+            tcp("192.168.1.5:631", TcpState::Established, 903),
+            tcp("192.168.1.5:50000", TcpState::Established, 904),
+        ]);
+        let clients: Vec<_> = uses
+            .iter()
+            .map(|u| (u.port, u.pid, u.connections))
+            .collect();
+        assert_eq!(
+            clients,
+            [(22, 10, 2), (53, 20, 0), (53, 21, 1), (631, 30, 0)]
+        );
     }
 
     #[test]
