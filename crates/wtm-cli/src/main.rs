@@ -714,6 +714,12 @@ fn list_json(
             value["system"]["io_read_rate"] = serde_json::Value::Null;
             value["system"]["io_write_rate"] = serde_json::Value::Null;
         }
+        // Wi-Fi drivers, for one, do not tell their link speed.
+        for (i, adapter) in snap.system.net_adapters.iter().enumerate() {
+            if adapter.link_speed == 0 {
+                value["system"]["net_adapters"][i]["link_speed"] = serde_json::Value::Null;
+            }
+        }
     }
     if let Some(rows) = value
         .get_mut("processes")

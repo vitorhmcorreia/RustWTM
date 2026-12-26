@@ -189,6 +189,22 @@ fn what_is_not_measured_is_null() {
 }
 
 #[test]
+fn a_link_speed_nobody_tells_is_null() {
+    let mut snap = Sampler::new().sample().unwrap();
+    snap.system.net_adapters = [0, 1_000_000_000]
+        .map(|link_speed| wtm_core::NetAdapterUsage {
+            link_speed,
+            ..Default::default()
+        })
+        .into();
+    let value = list_json(&snap, false, |_| None).unwrap();
+    let adapters = &value["system"]["net_adapters"];
+    assert!(adapters[0]["link_speed"].is_null(), "{adapters}");
+    assert_eq!(adapters[1]["link_speed"], 1_000_000_000);
+    assert_eq!(adapters[0]["rx_rate"], 0.0, "measured: stays");
+}
+
+#[test]
 fn names_and_pids_select_each_process_once() {
     let base = Sampler::new().sample().unwrap().processes.swap_remove(0);
     let procs: Vec<_> = [(10, "Web"), (11, "bash"), (12, "web")]

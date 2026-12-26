@@ -93,7 +93,7 @@ The columns keep their Windows meaning as far as Linux has it:
 | HANDLES | Open files; before Linux 6.2 other users' processes need root and show `-` without it |
 | DISK/s | What the process read from and wrote to storage; other users' processes need root and show `-` without it |
 | Disk totals | The physical disks' own counters, so complete without root; `n/a` where none is visible |
-| Network | Physical adapters; bridges and tunnels count only where there is nothing else |
+| Network | Physical adapters; bridges and tunnels count only where there is nothing else. `link_speed` in JSON is `null` where the driver does not tell it, as for Wi-Fi |
 | GPU, network per process | Not measured yet: `n/a` or `-`, and `null` in JSON |
 
 `wtm ports` lists every TCP port of the host, and UDP ones with `--udp`. The
