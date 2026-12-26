@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use wtm_core::control::{self, ControlResult, End, Outcomes, PATIENCE, ProcessRef};
+use wtm_core::control::{self, ControlResult, End, Outcomes, PATIENCE, PriorityClass, ProcessRef};
 use wtm_core::ports::PortUse;
 use wtm_core::{ProcessInfo, Sampler};
 
@@ -20,17 +20,25 @@ fn resolve(specs: &[String], procs: &[ProcessInfo]) -> anyhow::Result<Vec<Proces
     Ok(found.into_iter().map(ProcessRef::from).collect())
 }
 
-/// Prints a line per process, failures to `err`; fails if any did.
-pub fn report(
+/// Prints a line per process with what `detail` adds to it, failures to
+/// `err`; fails if any did.
+pub fn report<T>(
     verb: &str,
-    outcomes: &[(ProcessRef, ControlResult<()>)],
+    outcomes: &[(ProcessRef, ControlResult<T>)],
+    detail: impl Fn(&T) -> String,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<ExitCode> {
     let mut code = ExitCode::SUCCESS;
     for (t, result) in outcomes {
         match result {
-            Ok(()) => writeln!(out, "OK    {verb:<10} {:>7}  {}", t.pid, t.name)?,
+            Ok(done) => writeln!(
+                out,
+                "OK    {verb:<10} {:>7}  {}{}",
+                t.pid,
+                t.name,
+                detail(done)
+            )?,
             Err(e) => {
                 code = ExitCode::FAILURE;
                 writeln!(err, "FAIL  {verb:<10} {:>7}  {}: {e}", t.pid, t.name)?;
@@ -42,7 +50,83 @@ pub fn report(
 
 fn print(verb: &str, outcomes: &Outcomes) -> anyhow::Result<ExitCode> {
     let (mut out, mut err) = (io::stdout().lock(), io::stderr().lock());
-    Ok(report(verb, outcomes, &mut out, &mut err)?)
+    Ok(report(
+        verb,
+        outcomes,
+        |()| String::new(),
+        &mut out,
+        &mut err,
+    )?)
+}
+
+/// Runs `action` on every process `specs` select.
+fn for_each<T>(
+    specs: &[String],
+    verb: &str,
+    action: impl Fn(&ProcessRef) -> ControlResult<T>,
+    detail: impl Fn(&T) -> String,
+) -> anyhow::Result<ExitCode> {
+    let outcomes: Vec<_> = resolve(specs, &snapshot()?)?
+        .into_iter()
+        .map(|t| {
+            let result = action(&t);
+            (t, result)
+        })
+        .collect();
+    let (mut out, mut err) = (io::stdout().lock(), io::stderr().lock());
+    Ok(report(verb, &outcomes, detail, &mut out, &mut err)?)
+}
+
+pub fn suspend(specs: &[String]) -> anyhow::Result<ExitCode> {
+    for_each(specs, "suspend", control::suspend, |()| String::new())
+}
+
+pub fn resume(specs: &[String]) -> anyhow::Result<ExitCode> {
+    for_each(specs, "resume", control::resume, |()| String::new())
+}
+
+pub fn priority(target: String, class: PriorityClass) -> anyhow::Result<ExitCode> {
+    let set = |t: &ProcessRef| control::set_priority(t, class);
+    for_each(&[target], "priority", set, |done| {
+        let one_way = if done.one_way {
+            "; only root can raise it again"
+        } else {
+            ""
+        };
+        format!(": nice {}{one_way}", done.nice)
+    })
+}
+
+/// Sets the processors `target` may use, or shows them without `cpus`.
+pub fn affinity(target: String, cpus: Option<&str>) -> anyhow::Result<ExitCode> {
+    let cpus = cpus.map(cpu_list).transpose().map_err(anyhow::Error::msg)?;
+    let act = |t: &ProcessRef| match &cpus {
+        Some(cpus) => control::set_cpus(t, cpus),
+        None => Ok(control::inspect(t)?.cpus.unwrap_or_else(|| "n/a".into())),
+    };
+    for_each(&[target], "affinity", act, |now| format!(": CPUs {now}"))
+}
+
+/// The most processors a kernel is built for in practice.
+const MOST_CPUS: usize = 1024;
+
+/// Parses `0-3,6`.
+pub fn cpu_list(text: &str) -> Result<Vec<usize>, String> {
+    let number = |s: &str| match s.trim().parse::<usize>() {
+        Ok(n) if n < MOST_CPUS => Ok(n),
+        Ok(n) => Err(format!("no processor has the number {n}")),
+        Err(_) => Err(format!("not a CPU list such as 0-3,6: {text}")),
+    };
+    let mut cpus = Vec::new();
+    for part in text.split(',') {
+        let (first, last) = part.split_once('-').unwrap_or((part, part));
+        let (first, last) = (number(first)?, number(last)?);
+        if first > last {
+            return Err(format!("the range {part} runs backwards"));
+        }
+        cpus.extend(first..=last);
+    }
+    Ok(cpus)
 }
 
 pub fn kill(specs: &[String], tree: bool, force: bool) -> anyhow::Result<ExitCode> {
@@ -55,23 +139,6 @@ pub fn kill(specs: &[String], tree: bool, force: bool) -> anyhow::Result<ExitCod
     } else {
         print("kill", &control::kill(&targets, how, PATIENCE))
     }
-}
-
-/// Runs `action` on every process `specs` select.
-pub fn for_each(
-    specs: &[String],
-    verb: &str,
-    action: impl Fn(&ProcessRef) -> ControlResult<()>,
-) -> anyhow::Result<ExitCode> {
-    let targets = resolve(specs, &snapshot()?)?;
-    let outcomes = targets
-        .into_iter()
-        .map(|t| {
-            let result = action(&t);
-            (t, result)
-        })
-        .collect();
-    print(verb, &outcomes)
 }
 
 /// Whether `port` is in use by a program this user may not see.

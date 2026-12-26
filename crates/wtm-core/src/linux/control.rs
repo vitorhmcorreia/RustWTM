@@ -50,6 +50,10 @@ pub enum ControlError {
         "process {pid} was ended but is still there after {secs} s; it probably waits for a device or storage"
     )]
     Stuck { pid: u32, secs: u64 },
+    #[error("process {pid}: only root may raise a priority, here from nice {from} to {to}")]
+    Raise { pid: u32, from: i32, to: i32 },
+    #[error("process {pid}: none of the chosen processors is available to it")]
+    Processors { pid: u32 },
     #[error("process {pid} no longer exists")]
     NotFound { pid: u32 },
     #[error("process {pid} exited and its PID was reused")]
@@ -271,6 +275,71 @@ pub fn resume(target: &ProcessRef) -> ControlResult<()> {
     handle
         .resume()
         .map_err(|e| ControlError::from_sys(target.pid, e))
+}
+
+/// The priority classes of Windows as nice values. Realtime has none: such a
+/// program can keep everything else, this one included, from running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriorityClass {
+    Idle,
+    BelowNormal,
+    Normal,
+    AboveNormal,
+    High,
+}
+
+impl PriorityClass {
+    pub fn nice(self) -> i32 {
+        match self {
+            Self::Idle => 19,
+            Self::BelowNormal => 10,
+            Self::Normal => 0,
+            Self::AboveNormal => -5,
+            Self::High => -10,
+        }
+    }
+}
+
+/// What [`set_priority`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reniced {
+    pub nice: i32,
+    /// Only root can give it back the priority it had.
+    pub one_way: bool,
+}
+
+pub fn set_priority(target: &ProcessRef, class: PriorityClass) -> ControlResult<Reniced> {
+    let pid = target.pid;
+    let handle = open_controlled(target)?;
+    let sys = |e| ControlError::from_sys(pid, e);
+    let (lowest, highest) = handle.nice().map_err(sys)?;
+    let nice = class.nice();
+    match handle.set_nice(nice) {
+        Ok(()) => Ok(Reniced {
+            nice,
+            one_way: nice > lowest
+                && lowest < handle.lowest_nice_without_root()
+                && !reads_all_users(),
+        }),
+        Err(e) if e.is_raise_refused() => Err(ControlError::Raise {
+            pid,
+            from: highest,
+            to: nice,
+        }),
+        Err(e) => Err(sys(e)),
+    }
+}
+
+/// Lets `target` run on the processors `cpus` only. Returns those it may use
+/// now, such as `0-3`: its control group may allow fewer.
+pub fn set_cpus(target: &ProcessRef, cpus: &[usize]) -> ControlResult<String> {
+    let pid = target.pid;
+    let handle = open_controlled(target)?;
+    match handle.set_cpus(cpus) {
+        Ok(()) => Ok(inspect(target)?.cpus.unwrap_or_default()),
+        Err(e) if e.is_invalid() => Err(ControlError::Processors { pid }),
+        Err(e) => Err(ControlError::from_sys(pid, e)),
+    }
 }
 
 #[cfg(test)]

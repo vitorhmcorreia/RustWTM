@@ -75,9 +75,9 @@ Targets are PIDs or image names (`.exe` optional, case-insensitive).
 
 ### Linux
 
-`wtm list`, `top`, `info`, `ports`, `kill`, `suspend`, `resume` and
-`free-port` also run on Linux; the other commands, the app and the service
-exist on Windows alone.
+`wtm list`, `top`, `info`, `ports`, `kill`, `suspend`, `resume`, `free-port`,
+`priority` and `affinity` also run on Linux; the other commands, the app and
+the service exist on Windows alone.
 
 ```sh
 cargo build --locked --release -p wtm-cli
@@ -114,8 +114,13 @@ The commands that act on processes:
 | `kill` | Asks the process to end (SIGTERM), so it can save and clean up, and waits up to 5 seconds. One that still runs is reported, not forced. `--force` ends it at once (SIGKILL), `--tree` takes everything it started along |
 | `suspend`, `resume` | SIGSTOP and SIGCONT; one `resume` is enough however often a process was suspended |
 | `free-port` | Asks the owner to end as `kill` does, then looks again: a service that systemd starts anew still holds the port, and `wtm` says so |
+| `priority` | Sets the nice value of every thread: `idle` 19, `below-normal` 10, `normal` 0, `above-normal` -5, `high` -10. There is no `realtime`: it can freeze the machine |
+| `affinity` | Shows or sets the processors the program may use, such as `0-3,6`; `0-1023` gives it back all it may have |
 
-They need Linux 5.3 or later. Without root they reach your own processes only.
+They need Linux 5.3 or later. Without root they reach your own processes only,
+and a priority you lowered can usually be raised again only by root; `wtm`
+says so when it applies. A priority counts among the programs of the same
+systemd unit or session, less so against the rest of the machine.
 
 Refused, even as root: PID 1, kernel threads, `wtm` itself and everything it
 runs inside (your shell, terminal or SSH session), systemd, logind, journald,

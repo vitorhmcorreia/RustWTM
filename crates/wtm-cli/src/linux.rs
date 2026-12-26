@@ -9,15 +9,15 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use clap::error::ErrorKind;
-use clap::{Parser, Subcommand};
-use wtm_core::control::{self, ControlResult, ProcessDetails};
+use clap::{Parser, Subcommand, ValueEnum};
+use wtm_core::control::{self, ControlResult, PriorityClass, ProcessDetails};
 use wtm_core::{ProcessInfo, Sampler};
 
 use wtm_core::ports::PortUse;
 
 use crate::{SortArg, list, parse_port, port_uses, ports, table, top};
 #[cfg(test)]
-pub use actions::{hidden_owner, report, still_held};
+pub use actions::{cpu_list, hidden_owner, report, still_held};
 
 #[derive(Parser)]
 #[command(
@@ -98,6 +98,17 @@ pub enum Command {
         #[arg(required = true)]
         targets: Vec<String>,
     },
+    /// Change the priority; raising one needs root
+    Priority {
+        target: String,
+        #[arg(value_enum)]
+        class: PriorityArg,
+    },
+    /// Show or set the processors a program may use, e.g. `0-3,6`
+    Affinity {
+        target: String,
+        cpus: Option<String>,
+    },
     /// End whatever keeps a port busy, e.g. `wtm free-port 3000` (preview
     /// without --yes)
     FreePort {
@@ -111,9 +122,35 @@ pub enum Command {
     },
 }
 
+/// Windows's classes but realtime, which can freeze a Linux machine.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum PriorityArg {
+    /// Nice 19
+    Idle,
+    /// Nice 10
+    BelowNormal,
+    /// Nice 0
+    Normal,
+    /// Nice -5
+    AboveNormal,
+    /// Nice -10
+    High,
+}
+
+impl From<PriorityArg> for PriorityClass {
+    fn from(p: PriorityArg) -> Self {
+        match p {
+            PriorityArg::Idle => Self::Idle,
+            PriorityArg::BelowNormal => Self::BelowNormal,
+            PriorityArg::Normal => Self::Normal,
+            PriorityArg::AboveNormal => Self::AboveNormal,
+            PriorityArg::High => Self::High,
+        }
+    }
+}
+
 /// The other commands of `wtm.exe`.
 const WINDOWS_ONLY: &[&str] = &[
-    "affinity",
     "ai",
     "app-limit",
     "clean",
@@ -128,7 +165,6 @@ const WINDOWS_ONLY: &[&str] = &[
     "mcp",
     "panic",
     "power",
-    "priority",
     "repair",
     "risk",
     "sensors",
@@ -204,12 +240,10 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
             tree,
             force,
         } => return actions::kill(&targets, tree, force),
-        Command::Suspend { targets } => {
-            return actions::for_each(&targets, "suspend", control::suspend);
-        }
-        Command::Resume { targets } => {
-            return actions::for_each(&targets, "resume", control::resume);
-        }
+        Command::Suspend { targets } => return actions::suspend(&targets),
+        Command::Resume { targets } => return actions::resume(&targets),
+        Command::Priority { target, class } => return actions::priority(target, class.into()),
+        Command::Affinity { target, cpus } => return actions::affinity(target, cpus.as_deref()),
         Command::FreePort { port, yes, tree } => return actions::free_port(port, yes, tree),
         Command::Ports { udp, known, json } => {
             let (uses, procs) = port_uses()?;

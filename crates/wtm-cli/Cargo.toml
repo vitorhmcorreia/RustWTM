@@ -20,7 +20,7 @@ clap.workspace = true
 crossterm.workspace = true
 serde_json.workspace = true
 
-# The commands that change something or ask the service; Linux has neither yet.
+# For the commands that ask the service or need Windows; Linux has none of them yet.
 [target.'cfg(windows)'.dependencies]
 wtm-ai.workspace = true
 wtm-ipc.workspace = true

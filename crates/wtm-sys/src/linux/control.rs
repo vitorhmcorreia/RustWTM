@@ -2,11 +2,16 @@
 //! process it was opened for. A PID alone may pass to another process
 //! between a check and the signal.
 
+use std::collections::HashSet;
 use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use rustix::io::Errno;
+use rustix::process::{
+    Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal, setpriority_process,
+};
+use rustix::thread::{CpuSet, sched_setaffinity};
 
 use super::inspect::KTHREADD;
 use super::procfs::{self, Stat};
@@ -15,6 +20,7 @@ use super::{Error, Result};
 /// A process that keeps its identity for as long as this is held.
 #[derive(Debug)]
 pub struct ProcessHandle {
+    pid: u32,
     fd: OwnedFd,
     name: String,
     kernel_thread: bool,
@@ -26,7 +32,7 @@ impl ProcessHandle {
     pub fn open(pid: u32, create_time: i64) -> Result<Self> {
         let raw = i32::try_from(pid).ok().and_then(Pid::from_raw);
         let fd = raw
-            .ok_or(rustix::io::Errno::SRCH)
+            .ok_or(Errno::SRCH)
             .and_then(|pid| pidfd_open(pid, PidfdFlags::empty()))
             .map_err(|e| Error::call("pidfd_open", e))?;
         // Read after opening: a start that still matches belongs to the
@@ -36,6 +42,7 @@ impl ProcessHandle {
             return Err(Error::Reused { pid });
         }
         Ok(Self {
+            pid,
             fd,
             name: procfs::printable(&stat.comm),
             kernel_thread: pid == KTHREADD || stat.parent_pid == KTHREADD,
@@ -89,11 +96,118 @@ impl ProcessHandle {
             let mut fds = [PollFd::new(&self.fd, PollFlags::IN)];
             match poll(&mut fds, Some(&left)) {
                 Ok(ready) => return Ok(ready > 0),
-                Err(rustix::io::Errno::INTR) => {}
+                Err(Errno::INTR) => {}
                 Err(e) => return Err(Error::call("poll", e)),
             }
         }
     }
+
+    /// Sets the nice value of every thread, -20 (first) to 19 (last). Linux
+    /// keeps one per thread; those started later take over their creator's.
+    pub fn set_nice(&self, nice: i32) -> Result<()> {
+        self.for_each_thread("setpriority", |tid| setpriority_process(Some(tid), nice))
+    }
+
+    /// The lowest and the highest nice value among its threads.
+    pub fn nice(&self) -> Result<(i32, i32)> {
+        let threads = self.threads()?;
+        let values = || threads.iter().map(|(nice, _)| *nice);
+        values()
+            .min()
+            .zip(values().max())
+            .ok_or(Error::call("nice", Errno::SRCH))
+    }
+
+    /// Lets every thread run on the processors `cpus` only.
+    pub fn set_cpus(&self, cpus: &[usize]) -> Result<()> {
+        let mut set = CpuSet::new();
+        for cpu in cpus.iter().filter(|c| **c < CpuSet::MAX_CPU) {
+            set.set(*cpu);
+        }
+        self.for_each_thread("sched_setaffinity", |tid| {
+            sched_setaffinity(Some(tid), &set)
+        })
+    }
+
+    /// The lowest nice value its user may give it without root; 20 for none
+    /// below the present one.
+    pub fn lowest_nice_without_root(&self) -> i32 {
+        procfs::read(&format!("/proc/{}/limits", self.pid))
+            .ok()
+            .and_then(|text| nice_limit(&text))
+            .unwrap_or(20)
+    }
+
+    /// Runs `change` on every thread. There is no pidfd for these calls, only
+    /// thread IDs: that the process still lives afterwards shows that its PID
+    /// was its own all along, and so were the threads listed under it.
+    fn for_each_thread(
+        &self,
+        call: &'static str,
+        change: impl Fn(Pid) -> rustix::io::Result<()>,
+    ) -> Result<()> {
+        let mut done = HashSet::new();
+        // Threads started meanwhile by one not changed yet need another pass.
+        for _ in 0..MAX_PASSES {
+            let mut new = self.threads()?;
+            new.retain(|(_, tid)| !done.contains(tid));
+            if new.is_empty() {
+                break;
+            }
+            // Where rights are missing it is for the lowest priority first:
+            // the refusal then comes before anything has changed.
+            new.sort_unstable();
+            for (_, tid) in new.into_iter().rev() {
+                done.insert(tid);
+                let Some(id) = i32::try_from(tid).ok().and_then(Pid::from_raw) else {
+                    continue;
+                };
+                match change(id) {
+                    // The thread has ended.
+                    Ok(()) | Err(Errno::SRCH) => {}
+                    Err(e) => return Err(Error::call(call, e)),
+                }
+            }
+        }
+        if self.wait_exit(Duration::ZERO)? {
+            return Err(Error::call(call, Errno::SRCH));
+        }
+        Ok(())
+    }
+
+    /// Nice value and ID of each thread.
+    fn threads(&self) -> Result<Vec<(i32, u32)>> {
+        let path = format!("/proc/{}/task", self.pid);
+        let entries = std::fs::read_dir(&path).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let mut buf = Vec::new();
+        Ok(entries
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+            .filter_map(|tid: u32| {
+                procfs::read_into(&format!("{path}/{tid}/stat"), &mut buf).ok()?;
+                Some((Stat::parse(&buf)?.nice, tid))
+            })
+            .collect())
+    }
+}
+
+/// A process that starts threads faster than this is not caught up with.
+const MAX_PASSES: usize = 10;
+
+/// The soft "Max nice priority" of `/proc/<pid>/limits`, given as 20 minus
+/// the nice value; 0 allows none below the present one.
+fn nice_limit(text: &str) -> Option<i32> {
+    let soft = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Max nice priority"))?
+        .split_ascii_whitespace()
+        .next()?;
+    if soft == "unlimited" {
+        return Some(-20);
+    }
+    Some(20 - soft.parse::<i32>().ok()?.clamp(0, 40))
 }
 
 /// The processes this one runs inside, nearest first: its shell, the
@@ -184,6 +298,50 @@ mod tests {
         for pid in [0, i32::MAX as u32, u32::MAX] {
             assert!(ProcessHandle::open(pid, 0).unwrap_err().is_not_found());
         }
+    }
+
+    /// Lowering the priority of one's own child needs no rights.
+    #[test]
+    fn changes_every_thread() {
+        let (child, h) = sleeper();
+        let read = |file: &str| procfs::read(&format!("/proc/{}/{file}", child.0.id())).unwrap();
+        h.set_nice(10).unwrap();
+        assert_eq!(h.threads().unwrap(), [(10, child.0.id())]);
+        assert_eq!(h.nice().unwrap(), (10, 10));
+        let allowed = |text: &str| procfs::value(text, "Cpus_allowed_list").map(str::to_owned);
+        let first = allowed(&read("status")).unwrap();
+        let first = first.split(['-', ',']).next().unwrap().to_owned();
+        h.set_cpus(&[first.parse().unwrap()]).unwrap();
+        assert_eq!(allowed(&read("status")).unwrap(), first);
+        let none = h.set_cpus(&[]).unwrap_err();
+        assert!(none.is_invalid());
+
+        // This test has several threads; nothing is changed on them.
+        let (stop, wait) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || wait.recv());
+        let me = ProcessHandle::open(std::process::id(), 0).unwrap();
+        let seen = std::sync::Mutex::new(Vec::new());
+        me.for_each_thread("test", |tid| {
+            seen.lock().unwrap().push(tid.as_raw_nonzero().get());
+            Ok(())
+        })
+        .unwrap();
+        let mut seen = seen.into_inner().unwrap();
+        let count = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert!(count >= 2 && seen.len() == count, "each thread once");
+        drop(stop);
+        let _ = thread.join();
+    }
+
+    #[test]
+    fn nice_limits() {
+        let line = |soft| format!("Limit  Soft  Hard\nMax nice priority         {soft}   0   \n");
+        assert_eq!(nice_limit(&line("0")), Some(20));
+        assert_eq!(nice_limit(&line("30")), Some(-10));
+        assert_eq!(nice_limit(&line("unlimited")), Some(-20));
+        assert_eq!(nice_limit("Max open files 1 1\n"), None);
     }
 
     #[test]

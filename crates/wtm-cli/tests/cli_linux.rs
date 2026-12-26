@@ -172,3 +172,22 @@ fn free_port_previews_and_refuses_what_it_runs_inside() {
     let o = wtm(&["free-port", &port]);
     assert_eq!(stdout(&o), format!("Port {port} is free.\n"));
 }
+
+#[test]
+fn changes_priority_and_processors_of_a_child() {
+    let child = shell("read x");
+    let pid = child.0.id().to_string();
+    let details = || json(&["info", &pid, "--json"])[0]["details"].clone();
+    let o = wtm(&["priority", &pid, "below-normal"]);
+    assert!(stdout(&o).contains(": nice 10"), "{}", stderr(&o));
+    assert_eq!(details()["nice"], 10);
+    let before = details()["cpus"].as_str().unwrap().to_owned();
+    let o = wtm(&["affinity", &pid]);
+    assert!(stdout(&o).ends_with(&format!(": CPUs {before}\n")));
+    let first = before.split(['-', ',']).next().unwrap();
+    let o = wtm(&["affinity", &pid, first]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(details()["cpus"], first);
+    let o = wtm(&["affinity", &pid, "3-1"]);
+    assert!(stderr(&o).contains("runs backwards"), "{}", stderr(&o));
+}

@@ -34,6 +34,18 @@ impl Error {
             if source.kind() == io::ErrorKind::PermissionDenied)
     }
 
+    /// `setpriority` tells a priority this user may not raise (EACCES) from
+    /// a process that is another user's (EPERM).
+    pub fn is_raise_refused(&self) -> bool {
+        matches!(self, Self::Call { source, .. }
+            if source.raw_os_error() == Some(rustix::io::Errno::ACCESS.raw_os_error()))
+    }
+
+    pub fn is_invalid(&self) -> bool {
+        matches!(self, Self::Call { source, .. }
+            if source.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error()))
+    }
+
     /// The process is gone: its `/proc` directory no longer exists, or it
     /// ended between opening one of its files and reading it.
     pub fn is_not_found(&self) -> bool {
@@ -61,6 +73,9 @@ mod tests {
         let call = |errno| Error::call("pidfd_open", errno);
         assert!(call(rustix::io::Errno::PERM).is_access_denied());
         assert!(call(rustix::io::Errno::SRCH).is_not_found());
+        assert!(call(rustix::io::Errno::ACCESS).is_raise_refused());
+        assert!(!call(rustix::io::Errno::PERM).is_raise_refused());
+        assert!(call(rustix::io::Errno::INVAL).is_invalid());
         assert!(!Error::Unsupported("x").is_not_found());
     }
 }

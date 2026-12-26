@@ -112,7 +112,7 @@ elevated app or validate and apply them with `wtm config check` and
 
 | Crate | Purpose |
 |---|---|
-| `wtm-sys` | Safe Win32 and NT API wrappers, the workspace's only `unsafe` crate; on Linux, `/proc` and `/sys` readers |
+| `wtm-sys` | Safe Win32 and NT API wrappers, the workspace's only `unsafe` crate; on Linux, `/proc` and `/sys` readers and process signals |
 | `wtm-core` | Sampling, inspection and process controls (Windows, Linux), inventory (Windows) |
 | `wtm-policy` | Policy decisions, rule evaluation, settings and historical analysis |
 | `wtm-ipc` | Local named-pipe protocol and client |

@@ -7,8 +7,8 @@ use wtm_core::Sampler;
 use wtm_core::control::{self, ControlError};
 
 use crate::linux::{
-    Cli, Command, describe, hidden_owner, is_broken_pipe, mark_unmeasured, matching, report,
-    still_held,
+    Cli, Command, cpu_list, describe, hidden_owner, is_broken_pipe, mark_unmeasured, matching,
+    report, still_held,
 };
 use crate::{list_json, owners_then};
 
@@ -67,7 +67,11 @@ fn parses_the_commands() {
             tree: false
         }
     ));
-    for bad in [&["wtm", "kill"][..], &["wtm", "limit", "1"]] {
+    for bad in [
+        &["wtm", "kill"][..],
+        &["wtm", "limit", "1"],
+        &["wtm", "priority", "1", "realtime"],
+    ] {
         assert!(Cli::try_parse_from(bad).is_err(), "{bad:?}");
     }
 }
@@ -81,18 +85,27 @@ fn failures_go_to_stderr_and_set_the_exit_code() {
     };
     let run = |outcomes: &[_]| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = report("kill", outcomes, &mut out, &mut err).unwrap();
+        let code = report("kill", outcomes, |()| "!".into(), &mut out, &mut err).unwrap();
         let text = |b| String::from_utf8(b).unwrap();
         (code, text(out), text(err))
     };
     let (code, out, err) = run(&[(target(7), Ok(()))]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
-    assert_eq!(out, "OK    kill             7  web\n");
+    assert_eq!(out, "OK    kill             7  web!\n");
     let failed = ControlError::StillRunning { pid: 8, secs: 5 };
     let (code, out, err) = run(&[(target(8), Err(failed)), (target(7), Ok(()))]);
     assert_eq!(code, ExitCode::FAILURE);
     assert!(out.contains("OK") && !out.contains("FAIL"), "{out}");
     assert!(err.contains("FAIL") && err.contains("--force"), "{err}");
+}
+
+#[test]
+fn cpu_lists() {
+    assert_eq!(cpu_list("0-2, 6").unwrap(), [0, 1, 2, 6]);
+    assert_eq!(cpu_list("100").unwrap(), [100], "more than 64 is fine");
+    for bad in ["", "3-1", "0xF", "1,", "-1", "1024", "0-99999999999"] {
+        assert!(cpu_list(bad).is_err(), "{bad}");
+    }
 }
 
 #[test]

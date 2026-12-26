@@ -170,3 +170,63 @@ fn a_reused_pid_is_never_touched() {
     assert!(stale(&suspend(&t)) && stale(&resume(&t)));
     assert!(!suspended(t.pid));
 }
+
+#[test]
+fn priority_goes_down_and_up_as_the_rights_allow() {
+    let child = spawn("sleep", &["60"]);
+    let t = target(&child);
+    let lowered = set_priority(&t, PriorityClass::Idle).unwrap();
+    assert_eq!(lowered.nice, 19);
+    assert_eq!(inspect(&t).unwrap().nice, 19);
+    let back = set_priority(&t, PriorityClass::Normal);
+    if lowered.one_way {
+        assert!(
+            matches!(
+                back,
+                Err(ControlError::Raise {
+                    from: 19,
+                    to: 0,
+                    ..
+                })
+            ),
+            "{back:?}"
+        );
+        assert_eq!(inspect(&t).unwrap().nice, 19, "refused: unchanged");
+    } else {
+        assert!(back.is_ok(), "{back:?}");
+    }
+}
+
+#[test]
+fn processors_are_limited_and_given_back() {
+    let child = spawn("sleep", &["60"]);
+    let t = target(&child);
+    let all = inspect(&t).unwrap().cpus.unwrap();
+    let first: usize = all.split(['-', ',']).next().unwrap().parse().unwrap();
+    assert_eq!(set_cpus(&t, &[first]).unwrap(), first.to_string());
+    assert!(matches!(
+        set_cpus(&t, &[]),
+        Err(ControlError::Processors { .. })
+    ));
+    let every: Vec<usize> = (0..1024).collect();
+    assert_eq!(set_cpus(&t, &every).unwrap(), all, "only what exists");
+}
+
+#[test]
+fn priority_and_processors_obey_the_protection() {
+    let parent = ProcessRef {
+        pid: std::os::unix::process::parent_id(),
+        create_time: 0,
+        name: "x".into(),
+    };
+    let nice = inspect(&parent).unwrap().nice;
+    assert!(matches!(
+        set_priority(&parent, PriorityClass::Idle),
+        Err(ControlError::Protected { .. })
+    ));
+    assert!(matches!(
+        set_cpus(&parent, &[0]),
+        Err(ControlError::Protected { .. })
+    ));
+    assert_eq!(inspect(&parent).unwrap().nice, nice);
+}
