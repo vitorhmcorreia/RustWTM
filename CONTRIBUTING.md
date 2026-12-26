@@ -43,6 +43,8 @@ cargo clippy -p wtm-sys -p wtm-core -p wtm-cli --all-targets -- -D warnings
 cargo test -p wtm-sys -p wtm-core -p wtm-cli
 ```
 
+`.github/workflows/linux.yml` runs the same checks on every pull request.
+
 The Linux code is in `linux/` folders beside the Windows modules, under the
 same module names; shared files choose between them with `cfg`. A field that
 Linux cannot measure must read as unknown to the user, never as zero.

@@ -231,6 +231,8 @@ jobs:
 
   upgrade:
     name: upgrade (${{ matrix.baseline }})
+    # The baselines are this repository's releases; a fork has none.
+    if: github.repository == 'RustWTM/RustWTM'
     needs: msi
     runs-on: windows-latest
     timeout-minutes: 15
