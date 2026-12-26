@@ -2,13 +2,13 @@
 //!
 //! This is the only crate in the workspace that contains `unsafe` code.
 //!
-//! On Linux, `linux` offers the part of these modules that the read-only
-//! command line needs, under the same names.
+//! On Linux, `linux` offers the part of these modules that the command line
+//! needs, under the same names.
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Error, Result, disk, gpu, inspect, net, nettrace, process, system};
+pub use linux::{Error, Result, control, disk, gpu, inspect, net, nettrace, process, system};
 
 #[cfg(windows)]
 pub mod collate;

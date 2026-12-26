@@ -1,12 +1,21 @@
-//! Reading one process on Linux. Nothing here changes a process yet: the
-//! actions of the Windows module come with the control stage.
+//! Reading and controlling one process on Linux.
+//!
+//! As on Windows, every action opens the process first, checks that it is
+//! still the one meant (a PID may have been reused) and refuses protected
+//! ones, judged by what was opened and not only by the name given.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use wtm_sys::control::ProcessHandle;
 use wtm_sys::inspect;
 pub use wtm_sys::inspect::{counts_open_files, reads_all_users, reads_io};
 
 use crate::ProcessInfo;
+use crate::protection::protection_reason;
+use crate::tree::descendants;
 
 /// Identifies a specific process instance.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -29,6 +38,18 @@ impl From<&ProcessInfo> for ProcessRef {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ControlError {
+    #[error("process {pid} is protected ({reason})")]
+    Protected { pid: u32, reason: &'static str },
+    #[error("process {pid} has ended already; its parent has yet to collect it")]
+    Ended { pid: u32 },
+    #[error(
+        "process {pid} still runs {secs} s after it was asked to end; `--force` ends it at once, unsaved work is lost"
+    )]
+    StillRunning { pid: u32, secs: u64 },
+    #[error(
+        "process {pid} was ended but is still there after {secs} s; it probably waits for a device or storage"
+    )]
+    Stuck { pid: u32, secs: u64 },
     #[error("process {pid} no longer exists")]
     NotFound { pid: u32 },
     #[error("process {pid} exited and its PID was reused")]
@@ -76,7 +97,7 @@ pub fn inspect(target: &ProcessRef) -> ControlResult<ProcessDetails> {
     let protected = if d.kernel_thread {
         Some("kernel thread")
     } else {
-        crate::protection_reason(target.pid, &target.name)
+        protection_reason(target.pid, &target.name)
     };
     Ok(ProcessDetails {
         path: d.path,
@@ -96,6 +117,165 @@ pub fn command_line(target: &ProcessRef) -> ControlResult<String> {
         .map(Option::unwrap_or_default)
         .map_err(|e| ControlError::from_sys(target.pid, e))
 }
+
+fn open(target: &ProcessRef) -> ControlResult<ProcessHandle> {
+    let pid = target.pid;
+    let sys = |e| ControlError::from_sys(pid, e);
+    let handle = ProcessHandle::open(pid, target.create_time).map_err(sys)?;
+    if handle.wait_exit(Duration::ZERO).map_err(sys)? {
+        return Err(ControlError::Ended { pid });
+    }
+    Ok(handle)
+}
+
+/// Opens a process for a change, enforcing the protection rules on both the
+/// name given and the process actually opened.
+fn open_controlled(target: &ProcessRef) -> ControlResult<ProcessHandle> {
+    let pid = target.pid;
+    let refuse = |reason| Err(ControlError::Protected { pid, reason });
+    if let Some(reason) = protection_reason(pid, &target.name) {
+        return refuse(reason);
+    }
+    let handle = open(target)?;
+    if handle.is_kernel_thread() {
+        return refuse("kernel thread");
+    }
+    match protection_reason(pid, handle.name()) {
+        Some(reason) => refuse(reason),
+        None => Ok(handle),
+    }
+}
+
+/// How to end processes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// Ask them (SIGTERM), so that they can save and clean up.
+    Ask,
+    /// End them at once (SIGKILL).
+    Force,
+}
+
+/// How long the commands wait for a process to end.
+pub const PATIENCE: Duration = Duration::from_secs(5);
+
+/// What became of each process a command acted on.
+pub type Outcomes = Vec<(ProcessRef, ControlResult<()>)>;
+
+/// Ends `targets` and waits until they are gone, at most `patience` for all
+/// of them together. One that then still runs is an error, not forced.
+pub fn kill(targets: &[ProcessRef], how: End, patience: Duration) -> Outcomes {
+    let signalled = targets
+        .iter()
+        .map(|t| (t.clone(), signal_end(t, how)))
+        .collect();
+    wait_for_all(signalled, how, patience)
+}
+
+/// Like [`kill`], with everything the `roots` started, as `procs` has it.
+/// Each root goes before its descendants, so it cannot start them anew. A
+/// protected root keeps its tree: what runs under it is not for ending in
+/// passing.
+pub fn kill_tree(
+    roots: &[ProcessRef],
+    procs: &[ProcessInfo],
+    how: End,
+    patience: Duration,
+) -> Outcomes {
+    let mut seen = HashSet::new();
+    let mut signalled = Vec::new();
+    for root in roots {
+        // One root may be inside another's tree.
+        if !seen.insert((root.pid, root.create_time)) {
+            continue;
+        }
+        let first = signal_end(root, how);
+        let protected = matches!(first, Err(ControlError::Protected { .. }));
+        signalled.push((root.clone(), first));
+        if protected {
+            continue;
+        }
+        for p in descendants(root.pid, root.create_time, procs) {
+            if !seen.insert((p.pid, p.create_time)) {
+                continue;
+            }
+            let child = ProcessRef::from(p);
+            let sent = match signal_end(&child, how) {
+                // Gone with its parent: what was wanted.
+                Err(
+                    ControlError::NotFound { .. }
+                    | ControlError::Stale { .. }
+                    | ControlError::Ended { .. },
+                ) => Ok(None),
+                sent => sent,
+            };
+            signalled.push((child, sent));
+        }
+    }
+    wait_for_all(signalled, how, patience)
+}
+
+/// The process to wait for, or `None` when it is known to be gone.
+type Signalled = ControlResult<Option<ProcessHandle>>;
+
+fn signal_end(target: &ProcessRef, how: End) -> Signalled {
+    let handle = open_controlled(target)?;
+    let sent = match how {
+        // A suspended program acts on the request only once it runs again.
+        End::Ask => handle.ask_to_end().and_then(|()| handle.resume()),
+        End::Force => handle.terminate(),
+    };
+    match sent {
+        Ok(()) => Ok(Some(handle)),
+        // It ended since it was opened.
+        Err(e) if e.is_not_found() => Ok(None),
+        Err(e) => Err(ControlError::from_sys(target.pid, e)),
+    }
+}
+
+fn wait_for_all(signalled: Vec<(ProcessRef, Signalled)>, how: End, patience: Duration) -> Outcomes {
+    let deadline = Instant::now() + patience;
+    let secs = patience.as_secs();
+    signalled
+        .into_iter()
+        .map(|(target, sent)| {
+            let pid = target.pid;
+            let result = sent.and_then(|handle| {
+                let Some(handle) = handle else {
+                    return Ok(());
+                };
+                let left = deadline.saturating_duration_since(Instant::now());
+                match handle.wait_exit(left) {
+                    Ok(true) => Ok(()),
+                    Ok(false) if how == End::Ask => Err(ControlError::StillRunning { pid, secs }),
+                    Ok(false) => Err(ControlError::Stuck { pid, secs }),
+                    Err(e) => Err(ControlError::from_sys(pid, e)),
+                }
+            });
+            (target, result)
+        })
+        .collect()
+}
+
+/// Freezes every thread of `target` until [`resume`].
+pub fn suspend(target: &ProcessRef) -> ControlResult<()> {
+    let handle = open_controlled(target)?;
+    handle
+        .suspend()
+        .map_err(|e| ControlError::from_sys(target.pid, e))
+}
+
+/// Resuming is always allowed, so a mistakenly frozen process can be
+/// recovered.
+pub fn resume(target: &ProcessRef) -> ControlResult<()> {
+    let handle = open(target)?;
+    handle
+        .resume()
+        .map_err(|e| ControlError::from_sys(target.pid, e))
+}
+
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod control_tests;
 
 #[cfg(test)]
 mod tests {

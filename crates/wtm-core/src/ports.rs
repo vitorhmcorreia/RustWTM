@@ -295,6 +295,9 @@ pub fn end_blocked(pid: u32, process_name: &str) -> Option<String> {
         };
         return Some(format!("protected: {reason}{what}"));
     }
+    if process_name == "docker-proxy" {
+        return Some("it only forwards the port to a container; stop the container instead (`docker ps` shows which)".into());
+    }
     process_name
         .eq_ignore_ascii_case("svchost.exe")
         .then(|| "it hosts Windows services; stop the service in the Services tab instead".into())

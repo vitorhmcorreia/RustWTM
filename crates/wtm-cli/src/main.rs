@@ -16,7 +16,6 @@ mod linux;
 mod mcp;
 #[cfg(windows)]
 mod parse;
-#[cfg_attr(target_os = "linux", allow(dead_code))] // free-port
 mod ports;
 #[cfg(windows)]
 mod power;
@@ -420,7 +419,6 @@ fn run_panic(yes: bool) -> anyhow::Result<ExitCode> {
     )
 }
 
-#[cfg(windows)]
 fn parse_port(s: &str) -> Result<u16, String> {
     wtm_core::ports::parse_port(s).ok_or_else(|| format!("not a port number: {s}"))
 }

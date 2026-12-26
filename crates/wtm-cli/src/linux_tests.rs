@@ -1,11 +1,15 @@
 use std::io::{self, Write};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Parser;
 use wtm_core::Sampler;
 use wtm_core::control::{self, ControlError};
 
-use crate::linux::{Cli, Command, describe, is_broken_pipe, mark_unmeasured, matching};
+use crate::linux::{
+    Cli, Command, describe, hidden_owner, is_broken_pipe, mark_unmeasured, matching, report,
+    still_held,
+};
 use crate::{list_json, owners_then};
 
 /// Accepts `budget` writes, then fails.
@@ -28,7 +32,7 @@ impl Write for FailingWriter {
 }
 
 #[test]
-fn parses_the_read_only_commands() {
+fn parses_the_commands() {
     let cli = Cli::try_parse_from(["wtm", "list", "--json", "-n", "3"]).unwrap();
     assert!(matches!(
         cli.command,
@@ -49,7 +53,71 @@ fn parses_the_read_only_commands() {
     ));
     assert!(Cli::try_parse_from(["wtm", "top", "--sort", "mem"]).is_ok());
     assert!(Cli::try_parse_from(["wtm", "info"]).is_err());
-    assert!(Cli::try_parse_from(["wtm", "kill", "1"]).is_err());
+    let cli = Cli::try_parse_from(["wtm", "kill", "-t", "7", "web"]).unwrap();
+    assert!(matches!(
+        cli.command,
+        Command::Kill { targets, tree: true, force: false } if targets == ["7", "web"]
+    ));
+    let cli = Cli::try_parse_from(["wtm", "free-port", ":3000"]).unwrap();
+    assert!(matches!(
+        cli.command,
+        Command::FreePort {
+            port: 3000,
+            yes: false,
+            tree: false
+        }
+    ));
+    for bad in [&["wtm", "kill"][..], &["wtm", "limit", "1"]] {
+        assert!(Cli::try_parse_from(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn failures_go_to_stderr_and_set_the_exit_code() {
+    let target = |pid| control::ProcessRef {
+        pid,
+        create_time: 1,
+        name: "web".into(),
+    };
+    let run = |outcomes: &[_]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = report("kill", outcomes, &mut out, &mut err).unwrap();
+        let text = |b| String::from_utf8(b).unwrap();
+        (code, text(out), text(err))
+    };
+    let (code, out, err) = run(&[(target(7), Ok(()))]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    assert_eq!(out, "OK    kill             7  web\n");
+    let failed = ControlError::StillRunning { pid: 8, secs: 5 };
+    let (code, out, err) = run(&[(target(8), Err(failed)), (target(7), Ok(()))]);
+    assert_eq!(code, ExitCode::FAILURE);
+    assert!(out.contains("OK") && !out.contains("FAIL"), "{out}");
+    assert!(err.contains("FAIL") && err.contains("--force"), "{err}");
+}
+
+#[test]
+fn a_port_held_by_someone_unseen_is_not_free() {
+    let procs = Sampler::new().sample().unwrap().processes;
+    let me = procs.iter().find(|p| p.pid == std::process::id()).unwrap();
+    let held = |pid| {
+        [wtm_core::ports::PortUse {
+            protocol: wtm_core::Protocol::Tcp,
+            port: 80,
+            addresses: Vec::new(),
+            pid,
+            connections: 0,
+        }]
+    };
+    assert!(hidden_owner(&held(0), 80) && !hidden_owner(&held(0), 81));
+    assert!(!hidden_owner(&held(me.pid), 80));
+    assert_eq!(still_held(&held(me.pid), &procs, 81), None);
+    let text = still_held(&held(me.pid), &procs, 80).unwrap();
+    assert!(text.contains(&format!("(PID {})", me.pid)), "{text}");
+    assert!(
+        still_held(&held(0), &procs, 80)
+            .unwrap()
+            .contains("in use.")
+    );
 }
 
 #[test]

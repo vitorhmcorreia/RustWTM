@@ -1,5 +1,8 @@
-//! The command line on Linux: the commands that only read. Those that change
-//! processes or talk to the service exist on Windows alone so far.
+//! The command line on Linux: the commands that read, and those that act on
+//! processes with the user's own rights. What needs the service exists on
+//! Windows alone so far.
+
+mod actions;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -12,13 +15,15 @@ use wtm_core::{ProcessInfo, Sampler};
 
 use wtm_core::ports::PortUse;
 
-use crate::{SortArg, list, port_uses, ports, table, top};
+use crate::{SortArg, list, parse_port, port_uses, ports, table, top};
+#[cfg(test)]
+pub use actions::{hidden_owner, report, still_held};
 
 #[derive(Parser)]
 #[command(
     name = "wtm",
     version,
-    about = "RustWTM - task manager (Linux, read-only preview)"
+    about = "RustWTM - task manager (Linux preview)"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -72,6 +77,38 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// End processes: ask them to, and wait up to 5 seconds
+    Kill {
+        #[arg(required = true)]
+        targets: Vec<String>,
+        /// Also end all descendants
+        #[arg(long, short)]
+        tree: bool,
+        /// End them at once, without a chance to save or clean up
+        #[arg(long, short)]
+        force: bool,
+    },
+    /// Freeze all threads of processes
+    Suspend {
+        #[arg(required = true)]
+        targets: Vec<String>,
+    },
+    /// Resume suspended processes
+    Resume {
+        #[arg(required = true)]
+        targets: Vec<String>,
+    },
+    /// End whatever keeps a port busy, e.g. `wtm free-port 3000` (preview
+    /// without --yes)
+    FreePort {
+        #[arg(value_parser = parse_port)]
+        port: u16,
+        #[arg(long, short)]
+        yes: bool,
+        /// Also end the processes it started
+        #[arg(long, short)]
+        tree: bool,
+    },
 }
 
 /// The other commands of `wtm.exe`.
@@ -84,10 +121,8 @@ const WINDOWS_ONLY: &[&str] = &[
     "cores",
     "dump",
     "eco",
-    "free-port",
     "gui-startup",
     "history",
-    "kill",
     "kill-list",
     "limit",
     "mcp",
@@ -95,10 +130,8 @@ const WINDOWS_ONLY: &[&str] = &[
     "power",
     "priority",
     "repair",
-    "resume",
     "risk",
     "sensors",
-    "suspend",
     "task-manager",
     "tasks",
     "trim",
@@ -108,11 +141,8 @@ const WINDOWS_ONLY: &[&str] = &[
 /// The message for a command that `wtm.exe` has and this one does not.
 pub fn windows_only(args: &[String], kind: ErrorKind) -> Option<String> {
     let name = args.get(1)?;
-    (kind == ErrorKind::InvalidSubcommand && WINDOWS_ONLY.contains(&name.as_str())).then(|| {
-        format!(
-            "`wtm {name}` is not available on Linux yet; this version only reads (see `wtm --help`)"
-        )
-    })
+    (kind == ErrorKind::InvalidSubcommand && WINDOWS_ONLY.contains(&name.as_str()))
+        .then(|| format!("`wtm {name}` is not available on Linux (`wtm --help` lists what is)"))
 }
 
 pub fn main() -> ExitCode {
@@ -169,6 +199,18 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
         Command::Info { targets, json } => {
             return info(&targets, json, &mut io::stdout().lock());
         }
+        Command::Kill {
+            targets,
+            tree,
+            force,
+        } => return actions::kill(&targets, tree, force),
+        Command::Suspend { targets } => {
+            return actions::for_each(&targets, "suspend", control::suspend);
+        }
+        Command::Resume { targets } => {
+            return actions::for_each(&targets, "resume", control::resume);
+        }
+        Command::FreePort { port, yes, tree } => return actions::free_port(port, yes, tree),
         Command::Ports { udp, known, json } => {
             let (uses, procs) = port_uses()?;
             let mut out = io::stdout().lock();

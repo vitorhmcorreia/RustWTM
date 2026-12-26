@@ -82,7 +82,7 @@ pub fn counts_open_files(pid: u32) -> bool {
 }
 
 /// The parent of all kernel threads.
-const KTHREADD: u32 = 2;
+pub(super) const KTHREADD: u32 = 2;
 
 fn verified(pid: u32, create_time: i64, buf: &mut Vec<u8>) -> Result<Stat> {
     let stat = Stat::read(pid, buf)?;

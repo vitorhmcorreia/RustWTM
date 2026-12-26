@@ -75,8 +75,9 @@ Targets are PIDs or image names (`.exe` optional, case-insensitive).
 
 ### Linux
 
-`wtm list`, `top`, `info` and `ports` also run on Linux. They only read; the
-other commands, the app and the service exist on Windows alone.
+`wtm list`, `top`, `info`, `ports`, `kill`, `suspend`, `resume` and
+`free-port` also run on Linux; the other commands, the app and the service
+exist on Windows alone.
 
 ```sh
 cargo build --locked --release -p wtm-cli
@@ -103,7 +104,25 @@ the container. A port that systemd opened for a service shows the service once
 it runs, and `systemd` until then.
 
 Programs carry the name the kernel has for them, as in `ps`; Node.js programs
-may show as `MainThread`.
+may show as `MainThread`. `wtm kill MainThread` therefore ends all of those:
+name them by PID.
+
+The commands that act on processes:
+
+| Command | On Linux |
+|---|---|
+| `kill` | Asks the process to end (SIGTERM), so it can save and clean up, and waits up to 5 seconds. One that still runs is reported, not forced. `--force` ends it at once (SIGKILL), `--tree` takes everything it started along |
+| `suspend`, `resume` | SIGSTOP and SIGCONT; one `resume` is enough however often a process was suspended |
+| `free-port` | Asks the owner to end as `kill` does, then looks again: a service that systemd starts anew still holds the port, and `wtm` says so |
+
+They need Linux 5.3 or later. Without root they reach your own processes only.
+
+Refused, even as root: PID 1, kernel threads, `wtm` itself and everything it
+runs inside (your shell, terminal or SSH session), systemd, logind, journald,
+udevd, D-Bus, the SSH server, the display server or compositor and the login
+screen. They are recognized by name, so a program of the same name in a
+container is refused too. `resume` works on all of them. `free-port` also
+leaves `docker-proxy` alone: stop the container instead.
 
 ## Service
 

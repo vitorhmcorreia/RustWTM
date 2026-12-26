@@ -94,9 +94,9 @@ fn errors_are_told_and_fail() {
     let o = wtm(&["info", "no-such-process-xyz"]);
     assert!(!o.status.success());
     assert!(stderr(&o).contains("no process matches"), "{}", stderr(&o));
-    let o = wtm(&["kill", "1"]);
+    let o = wtm(&["limit", "1"]);
     assert_eq!(o.status.code(), Some(2));
-    assert!(stderr(&o).contains("not available on Linux yet"));
+    assert!(stderr(&o).contains("not available on Linux"));
     let o = wtm(&["nonsense"]);
     assert!(stderr(&o).contains("unrecognized subcommand"));
 }
@@ -114,4 +114,61 @@ fn a_reader_that_stops_early_is_no_error() {
     let o = child.wait_with_output().unwrap();
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(stderr(&o).is_empty(), "{}", stderr(&o));
+}
+
+/// Starts `sh -c script`, which waits for its input to stay alive.
+fn shell(script: &str) -> Guard {
+    Guard(
+        Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn suspends_resumes_and_ends_a_child() {
+    let mut child = shell("read x");
+    let pid = child.0.id().to_string();
+    let state = || json(&["info", &pid, "--json"])[0]["details"]["state"].clone();
+    let o = wtm(&["suspend", &pid]);
+    assert!(stdout(&o).starts_with("OK    suspend"), "{}", stderr(&o));
+    assert_eq!(state(), "stopped");
+    let o = wtm(&["resume", &pid]);
+    assert!(stdout(&o).starts_with("OK    resume"), "{}", stderr(&o));
+    assert_ne!(state(), "stopped");
+    let o = wtm(&["kill", &pid]);
+    assert!(stdout(&o).starts_with("OK    kill"), "{}", stderr(&o));
+    assert!(child.0.try_wait().unwrap().is_some());
+}
+
+/// Its own parent is this test: `wtm` must not end what it runs inside.
+#[test]
+fn never_ends_what_it_runs_inside() {
+    let me = std::process::id().to_string();
+    for args in [
+        &["kill", &me][..],
+        &["kill", "--tree", "--force", &me],
+        &["suspend", &me],
+    ] {
+        let o = wtm(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert!(stderr(&o).contains("runs inside it"), "{}", stderr(&o));
+    }
+}
+
+#[test]
+fn free_port_previews_and_refuses_what_it_runs_inside() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    for args in [&["free-port", &port][..], &["free-port", &port, "--yes"]] {
+        let o = wtm(args);
+        assert!(stdout(&o).contains("not ended: protected"), "{args:?}");
+        assert_eq!(o.status.success(), args.len() == 2, "{args:?}");
+    }
+    drop(listener);
+    let o = wtm(&["free-port", &port]);
+    assert_eq!(stdout(&o), format!("Port {port} is free.\n"));
 }

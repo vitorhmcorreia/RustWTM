@@ -8,9 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Linux, second step**: `wtm kill`, `suspend`, `resume` and `free-port` act on
+  processes there. `kill` asks a program to end and waits up to 5 seconds;
+  `--force` ends it at once. The system's own services, the desktop, the SSH
+  server and whatever `wtm` itself runs inside are refused, as root too.
+  [Details](docs/usage.md#linux)
 - **Linux, first step**: `wtm list`, `top`, `info` and `ports` build and run on
-  Linux, reading `/proc` and `/sys`. They only read; every other command says
-  that it is not available there yet. What Linux does not tell (GPU load,
+  Linux, reading `/proc` and `/sys`. Commands that Linux does not have yet say
+  so. What Linux does not tell (GPU load,
   network per process, other users' disk use without root) shows as unknown,
   not as zero. [Details](docs/usage.md#linux)
 
