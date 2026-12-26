@@ -14,15 +14,18 @@ name = "wtm"
 path = "src/main.rs"
 
 [dependencies]
-wtm-ai.workspace = true
 wtm-core.workspace = true
-wtm-ipc.workspace = true
-wtm-policy.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 crossterm.workspace = true
-ctrlc.workspace = true
 serde_json.workspace = true
+
+# The commands that change something or ask the service; Linux has neither yet.
+[target.'cfg(windows)'.dependencies]
+wtm-ai.workspace = true
+wtm-ipc.workspace = true
+wtm-policy.workspace = true
+ctrlc.workspace = true
 
 [dev-dependencies]
 wtm-sys.workspace = true

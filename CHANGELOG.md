@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Linux, first step**: `wtm list`, `top`, `info` and `ports` build and run on
+  Linux, reading `/proc` and `/sys`. They only read; every other command says
+  that it is not available there yet. What Linux does not tell (GPU load,
+  network per process, other users' disk use without root) shows as unknown,
+  not as zero. [Details](docs/usage.md#linux)
+
 ## [0.46.4] - 2026-12-26
 
 [Release scope and validation](docs/0.46.4-review.md)

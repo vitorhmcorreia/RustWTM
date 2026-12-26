@@ -87,6 +87,9 @@ Free, open source and written in Rust. No ads and no usage telemetry.
 Releases are not code-signed yet, so Windows SmartScreen may warn you.
 [Verify a download, use the install script, or uninstall](docs/installation.md).
 
+**Linux**: a read-only preview of the command line can be
+[built from source](docs/usage.md#linux). The app and the service need Windows.
+
 ## Get started
 
 Open **RustWTM** from the Start Menu. Right-click a process to see available
@@ -109,8 +112,8 @@ elevated app or validate and apply them with `wtm config check` and
 
 | Crate | Purpose |
 |---|---|
-| `wtm-sys` | Safe Win32 and NT API wrappers, the workspace's only `unsafe` crate |
-| `wtm-core` | Windows sampling, inspection, process controls and inventory |
+| `wtm-sys` | Safe Win32 and NT API wrappers, the workspace's only `unsafe` crate; on Linux, `/proc` and `/sys` readers |
+| `wtm-core` | Sampling and inspection (Windows, Linux), process controls and inventory (Windows) |
 | `wtm-policy` | Policy decisions, rule evaluation, settings and historical analysis |
 | `wtm-ipc` | Local named-pipe protocol and client |
 | `wtm-service` | Windows governor, executor, history and privileged request handlers |

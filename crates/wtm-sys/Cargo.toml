@@ -13,7 +13,7 @@ repository.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
     "Wdk_Graphics_Direct3D",

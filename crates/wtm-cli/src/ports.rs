@@ -12,6 +12,12 @@ fn process(procs: &[ProcessInfo], pid: u32) -> Option<&ProcessInfo> {
     procs.iter().find(|p| p.pid == pid)
 }
 
+/// Linux tells the owner of another user's socket only to root; such a port
+/// comes with PID 0.
+fn owner_known(pid: u32) -> bool {
+    pid != 0 || cfg!(windows)
+}
+
 /// The ports [`render`] and [`json`] show.
 fn shown(uses: &[PortUse], udp: bool, known: bool) -> Vec<&PortUse> {
     uses.iter()
@@ -29,7 +35,7 @@ pub fn json(uses: &[PortUse], procs: &[ProcessInfo], udp: bool, known: bool) -> 
             serde_json::json!({
                 "port": u.port,
                 "protocol": format!("{:?}", u.protocol).to_uppercase(),
-                "pid": u.pid,
+                "pid": owner_known(u.pid).then_some(u.pid),
                 "program": p.map(|p| p.name.as_str()),
                 "create_time": p.map(|p| p.create_time),
                 "known_as": u.known().map(|k| k.service),
@@ -70,7 +76,11 @@ pub fn render(
             "{:>6} {:<5} {:>7}  {:<26} {:<36} {:<13} {:>7}  {}",
             u.port,
             format!("{:?}", u.protocol).to_uppercase(),
-            u.pid,
+            if owner_known(u.pid) {
+                u.pid.to_string()
+            } else {
+                "-".into()
+            },
             name,
             u.known().map_or("", |k| k.service),
             u.exposure().label(),
@@ -243,6 +253,7 @@ mod tests {
         assert_eq!(json(&[], &[], true, false), serde_json::json!([]));
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_port_is_freed_only_with_yes() {
         let mut ended = Vec::new();

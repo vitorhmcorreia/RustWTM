@@ -188,7 +188,8 @@ pub fn port_uses(conns: &[Connection]) -> Vec<PortUse> {
     for c in conns {
         let listening = match c.protocol {
             Protocol::Tcp => c.state == Some(TcpState::Listen),
-            Protocol::Udp => true,
+            // One with a peer is a client; Windows never tells the peer.
+            Protocol::Udp => c.remote.is_none(),
         };
         if !listening {
             continue;
@@ -323,6 +324,9 @@ mod tests {
             udp("0.0.0.0:5353", 30),
             udp("0.0.0.0:5353", 31),
         ];
+        let mut client = udp("127.0.0.1:40000", 30);
+        client.remote = "127.0.0.1:53".parse().ok();
+        assert!(port_uses(&[client]).is_empty(), "a UDP client");
         let uses = port_uses(&conns);
         let ports: Vec<(u16, u32)> = uses.iter().map(|u| (u.port, u.pid)).collect();
         assert_eq!(ports, [(3000, 10), (5353, 30), (5353, 31), (5432, 20)]);
@@ -377,6 +381,7 @@ mod tests {
                 .contains("Docker")
         );
         assert!(relay_hint("node.exe").is_none());
+        #[cfg(windows)]
         assert!(end_blocked(4, "System").unwrap().contains("http.sys"));
         assert!(
             end_blocked(900, "svchost.exe")

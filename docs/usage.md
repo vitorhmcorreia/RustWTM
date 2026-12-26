@@ -73,6 +73,32 @@ refused.
 
 Targets are PIDs or image names (`.exe` optional, case-insensitive).
 
+### Linux
+
+`wtm list`, `top`, `info` and `ports` also run on Linux. They only read; the
+other commands, the app and the service exist on Windows alone.
+
+```sh
+cargo build --locked --release -p wtm-cli
+target/release/wtm top
+```
+
+The columns keep their Windows meaning as far as Linux has it:
+
+| Shown | On Linux |
+|---|---|
+| CPU% | Share of the whole machine, as on Windows: `top`'s figure divided by the processor count |
+| MEMORY | Resident memory no file backs (`RssAnon`); `info` also shows the full resident size |
+| HANDLES | Open files; for other users' processes this needs Linux 6.2 or later |
+| DISK/s | What the process sent to storage; other users' processes need root and show `-` without it |
+| Disk totals | The physical disks' own counters, so complete without root |
+| Network | Physical adapters; bridges and tunnels count only where there is nothing else |
+| GPU, network per process | Not measured yet: `n/a` or `-`, and `null` in JSON |
+
+`wtm ports` lists every port of the host. The program behind another user's
+port is known only to root (`?` otherwise), and ports inside containers are
+listed only where the host publishes them.
+
 ## Service
 
 ```text

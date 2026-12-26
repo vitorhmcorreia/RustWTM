@@ -122,8 +122,9 @@ fn render(
     line(
         out,
         &format!(
-            "Sort: {sort:?}   [c]pu [m]emory [d]isk [p]id [n]ame   [q]uit{}",
-            table::network_note(net)
+            "Sort: {sort:?}   [c]pu [m]emory [d]isk [p]id [n]ame   [q]uit{}{}",
+            table::network_note(net),
+            table::disk_note()
         ),
         width,
     )?;
