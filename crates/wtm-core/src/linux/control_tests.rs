@@ -1,4 +1,4 @@
-//! Acts only on processes the tests start themselves; what must be refused
+//! Acts only on processes the tests start themselves. That others are refused
 //! is asked of [`open_controlled`], which sends nothing.
 
 use std::process::{Child, Command, Stdio};
@@ -113,6 +113,73 @@ fn a_tree_ends_once_with_its_children() {
     assert_eq!(outcomes[0].0, t);
 }
 
+/// A program called `sshd`: only the name makes it protected.
+struct Disguised(std::path::PathBuf);
+
+impl Disguised {
+    fn new(test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("wtm-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", dir.join("sshd")).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> String {
+        self.0.join("sshd").to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Disguised {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// sh -> sshd -> sleep, and sh -> sleep.
+#[test]
+fn a_tree_keeps_what_runs_under_a_protected_process() {
+    let sshd = Disguised::new("tree");
+    let script = "\"$0\" -c 'sleep 60 & wait' & sleep 60 & wait";
+    let root = spawn("sh", &["-c", script, &sshd.path()]);
+    let t = target(&root);
+    let tree = || -> Vec<ProcessRef> {
+        let all = procs();
+        let found = descendants(t.pid, t.create_time, &all);
+        found.into_iter().map(ProcessRef::from).collect()
+    };
+    assert!(becomes(|| {
+        let tree = tree();
+        tree.len() == 3 && tree.iter().filter(|p| p.name == "sleep").count() == 2
+    }));
+    let (tree, all) = (tree(), procs());
+    let protected = tree.iter().find(|p| p.name == "sshd").unwrap().clone();
+    let below: ProcessRef = all
+        .iter()
+        .find(|p| p.parent_pid == protected.pid)
+        .unwrap()
+        .into();
+    // Named first or found on the way: the same.
+    let outcomes = kill_tree(&[protected.clone(), t.clone()], &all, End::Ask, PATIENCE);
+    let alive = [&protected, &below].map(|p| open(p).is_ok());
+    for p in [&protected, &below] {
+        if let Ok(handle) = open(p) {
+            handle.terminate().unwrap();
+        }
+    }
+    assert_eq!(alive, [true, true], "{outcomes:?}");
+    assert_eq!(outcomes.len(), 3, "{outcomes:?}");
+    for (p, result) in &outcomes {
+        assert_eq!(result.is_err(), *p == protected, "{outcomes:?}");
+    }
+}
+
+#[test]
+fn another_users_process_keeps_its_tree_too() {
+    assert!(is_refused(&Err(ControlError::AccessDenied { pid: 7 })));
+    assert!(!is_refused(&Err(ControlError::NotFound { pid: 7 })));
+    assert!(!is_refused(&Ok(None)));
+}
+
 #[test]
 fn refuses_the_system_and_what_it_runs_inside() {
     let named = |pid, name: &str| ProcessRef {
@@ -143,17 +210,13 @@ fn refuses_the_system_and_what_it_runs_inside() {
 /// The name given is only a claim: the process opened decides.
 #[test]
 fn judges_the_process_opened() {
-    let dir = std::env::temp_dir().join(format!("wtm-protected-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let disguised = dir.join("sshd");
-    std::os::unix::fs::symlink("/bin/sh", &disguised).unwrap();
+    let sshd = Disguised::new("name");
     // Waits for its input, which stays open as long as `child`.
-    let child = spawn(disguised.to_str().unwrap(), &["-c", "read x"]);
+    let child = spawn(&sshd.path(), &["-c", "read x"]);
     let mut t = target(&child);
     assert_eq!(t.name, "sshd");
     t.name = "harmless".into();
     let refused = kill_tree(&[t], &[], End::Force, Duration::ZERO);
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(
         matches!(refused[0].1, Err(ControlError::Protected { .. })),
         "{refused:?}"
@@ -175,11 +238,16 @@ fn a_reused_pid_is_never_touched() {
 fn priority_goes_down_and_up_as_the_rights_allow() {
     let child = spawn("sleep", &["60"]);
     let t = target(&child);
+    // The tests may themselves run at a low priority, or as root.
+    let start = inspect(&t).unwrap().nice;
+    let limit = open(&t).unwrap().lowest_nice_without_root();
+    let root = reads_all_users();
     let lowered = set_priority(&t, PriorityClass::Idle).unwrap();
     assert_eq!(lowered.nice, 19);
+    assert_eq!(lowered.one_way, !root && start < 19 && start < limit);
     assert_eq!(inspect(&t).unwrap().nice, 19);
     let back = set_priority(&t, PriorityClass::Normal);
-    if lowered.one_way {
+    if !root && limit > 0 {
         assert!(
             matches!(
                 back,
@@ -214,19 +282,19 @@ fn processors_are_limited_and_given_back() {
 
 #[test]
 fn priority_and_processors_obey_the_protection() {
-    let parent = ProcessRef {
-        pid: std::os::unix::process::parent_id(),
-        create_time: 0,
-        name: "x".into(),
-    };
-    let nice = inspect(&parent).unwrap().nice;
+    let sshd = Disguised::new("priority");
+    let child = spawn(&sshd.path(), &["-c", "read x"]);
+    let t = target(&child);
+    let before = inspect(&t).unwrap();
     assert!(matches!(
-        set_priority(&parent, PriorityClass::Idle),
+        set_priority(&t, PriorityClass::Idle),
         Err(ControlError::Protected { .. })
     ));
     assert!(matches!(
-        set_cpus(&parent, &[0]),
+        set_cpus(&t, &[0]),
         Err(ControlError::Protected { .. })
     ));
-    assert_eq!(inspect(&parent).unwrap().nice, nice);
+    assert!(matches!(suspend(&t), Err(ControlError::Protected { .. })));
+    let after = inspect(&t).unwrap();
+    assert_eq!((after.nice, after.cpus), (before.nice, before.cpus));
 }

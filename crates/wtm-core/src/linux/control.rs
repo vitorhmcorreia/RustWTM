@@ -43,7 +43,7 @@ pub enum ControlError {
     #[error("process {pid} has ended already; its parent has yet to collect it")]
     Ended { pid: u32 },
     #[error(
-        "process {pid} still runs {secs} s after it was asked to end; `--force` ends it at once, unsaved work is lost"
+        "process {pid} still runs {secs} s after it was asked to end; `wtm kill --force {pid}` ends it at once, unsaved work is lost"
     )]
     StillRunning { pid: u32, secs: u64 },
     #[error(
@@ -176,9 +176,9 @@ pub fn kill(targets: &[ProcessRef], how: End, patience: Duration) -> Outcomes {
 }
 
 /// Like [`kill`], with everything the `roots` started, as `procs` has it.
-/// Each root goes before its descendants, so it cannot start them anew. A
-/// protected root keeps its tree: what runs under it is not for ending in
-/// passing.
+/// Each root goes before its descendants, so it cannot start them anew. One
+/// that is protected or another user's keeps what it started, wherever in the
+/// tree it is: that is not for ending in passing.
 pub fn kill_tree(
     roots: &[ProcessRef],
     procs: &[ProcessInfo],
@@ -186,6 +186,7 @@ pub fn kill_tree(
     patience: Duration,
 ) -> Outcomes {
     let mut seen = HashSet::new();
+    let mut refused = HashSet::new();
     let mut signalled = Vec::new();
     for root in roots {
         // One root may be inside another's tree.
@@ -193,13 +194,21 @@ pub fn kill_tree(
             continue;
         }
         let first = signal_end(root, how);
-        let protected = matches!(first, Err(ControlError::Protected { .. }));
-        signalled.push((root.clone(), first));
-        if protected {
-            continue;
+        // The refused processes of this tree and all below them.
+        let mut kept = HashSet::new();
+        if is_refused(&first) {
+            refused.insert((root.pid, root.create_time));
+            kept.insert(root.pid);
         }
+        signalled.push((root.clone(), first));
+        // Parents come before their children.
         for p in descendants(root.pid, root.create_time, procs) {
-            if !seen.insert((p.pid, p.create_time)) {
+            let id = (p.pid, p.create_time);
+            if kept.contains(&p.parent_pid) || refused.contains(&id) {
+                kept.insert(p.pid);
+                continue;
+            }
+            if !seen.insert(id) {
                 continue;
             }
             let child = ProcessRef::from(p);
@@ -212,6 +221,10 @@ pub fn kill_tree(
                 ) => Ok(None),
                 sent => sent,
             };
+            if is_refused(&sent) {
+                refused.insert(id);
+                kept.insert(p.pid);
+            }
             signalled.push((child, sent));
         }
     }
@@ -220,6 +233,13 @@ pub fn kill_tree(
 
 /// The process to wait for, or `None` when it is known to be gone.
 type Signalled = ControlResult<Option<ProcessHandle>>;
+
+fn is_refused(sent: &Signalled) -> bool {
+    matches!(
+        sent,
+        Err(ControlError::Protected { .. } | ControlError::AccessDenied { .. })
+    )
+}
 
 fn signal_end(target: &ProcessRef, how: End) -> Signalled {
     let handle = open_controlled(target)?;

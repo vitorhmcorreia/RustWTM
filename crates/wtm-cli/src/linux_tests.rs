@@ -96,7 +96,10 @@ fn failures_go_to_stderr_and_set_the_exit_code() {
     let (code, out, err) = run(&[(target(8), Err(failed)), (target(7), Ok(()))]);
     assert_eq!(code, ExitCode::FAILURE);
     assert!(out.contains("OK") && !out.contains("FAIL"), "{out}");
-    assert!(err.contains("FAIL") && err.contains("--force"), "{err}");
+    assert!(
+        err.contains("FAIL") && err.contains("`wtm kill --force 8`"),
+        "{err}"
+    );
 }
 
 #[test]

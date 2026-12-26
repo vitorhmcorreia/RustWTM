@@ -103,17 +103,18 @@ shows `-` where the host cannot tell: Docker passes connections straight into
 the container. A port that systemd opened for a service shows the service once
 it runs, and `systemd` until then.
 
-Programs carry the name the kernel has for them, as in `ps`; Node.js programs
-may show as `MainThread`. `wtm kill MainThread` therefore ends all of those:
+Programs carry the name the kernel has for them, as in `ps`, but in full where
+`ps` cuts it after 15 characters (`systemd-resolved`); Node.js programs may
+show as `MainThread`. `wtm kill MainThread` therefore ends all of those:
 name them by PID.
 
 The commands that act on processes:
 
 | Command | On Linux |
 |---|---|
-| `kill` | Asks the process to end (SIGTERM), so it can save and clean up, and waits up to 5 seconds. One that still runs is reported, not forced. `--force` ends it at once (SIGKILL), `--tree` takes everything it started along |
+| `kill` | Asks the process to end (SIGTERM), so it can save and clean up, and waits up to 5 seconds. One that still runs is reported, not forced. `--force` ends it at once (SIGKILL), `--tree` takes everything it started along, except what a refused or another user's process started. A suspended process is resumed so that it can answer |
 | `suspend`, `resume` | SIGSTOP and SIGCONT; one `resume` is enough however often a process was suspended |
-| `free-port` | Asks the owner to end as `kill` does, then looks again: a service that systemd starts anew still holds the port, and `wtm` says so |
+| `free-port` | Asks the owner to end as `kill` does and looks again half a second later: `wtm` says so when a service that systemd started anew holds the port. One that takes longer to come back goes unnoticed |
 | `priority` | Sets the nice value of every thread: `idle` 19, `below-normal` 10, `normal` 0, `above-normal` -5, `high` -10. There is no `realtime`: it can freeze the machine |
 | `affinity` | Shows or sets the processors the program may use, such as `0-3,6`; `0-1023` gives it back all it may have |
 
@@ -125,8 +126,8 @@ systemd unit or session, less so against the rest of the machine.
 Refused, even as root: PID 1, kernel threads, `wtm` itself and everything it
 runs inside (your shell, terminal or SSH session), systemd, logind, journald,
 udevd, D-Bus, the SSH server, the display server or compositor and the login
-screen. They are recognized by name, so a program of the same name in a
-container is refused too. `resume` works on all of them. `free-port` also
+screen. From systemd on, that list goes by name, so a program of the same name
+in a container is refused too. `resume` works on all of them. `free-port` also
 leaves `docker-proxy` alone: stop the container instead.
 
 ## Service

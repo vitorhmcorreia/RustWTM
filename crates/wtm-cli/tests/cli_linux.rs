@@ -168,9 +168,41 @@ fn free_port_previews_and_refuses_what_it_runs_inside() {
         assert!(stdout(&o).contains("not ended: protected"), "{args:?}");
         assert_eq!(o.status.success(), args.len() == 2, "{args:?}");
     }
-    drop(listener);
-    let o = wtm(&["free-port", &port]);
-    assert_eq!(stdout(&o), format!("Port {port} is free.\n"));
+}
+
+/// Not a test: the server that [`free_port_ends_the_owner`] starts.
+#[test]
+#[ignore = "helper process"]
+fn listener_helper() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    println!("port={}", listener.local_addr().unwrap().port());
+    // Ends by itself when nobody ends it.
+    std::thread::sleep(std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn free_port_ends_the_owner() {
+    use std::io::{BufRead, BufReader};
+    let mut server = Guard(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "listener_helper", "--ignored", "--nocapture"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let port = BufReader::new(server.0.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| Some(l.split_once("port=")?.1.trim().to_owned()))
+        .unwrap();
+    let preview = stdout(&wtm(&["free-port", &port]));
+    assert!(preview.contains("would be ended"), "{preview}");
+    assert!(server.0.try_wait().unwrap().is_none(), "only a preview");
+    let o = wtm(&["free-port", &port, "--yes"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("ended"), "{}", stdout(&o));
+    assert!(server.0.try_wait().unwrap().is_some());
 }
 
 #[test]
@@ -178,9 +210,9 @@ fn changes_priority_and_processors_of_a_child() {
     let child = shell("read x");
     let pid = child.0.id().to_string();
     let details = || json(&["info", &pid, "--json"])[0]["details"].clone();
-    let o = wtm(&["priority", &pid, "below-normal"]);
-    assert!(stdout(&o).contains(": nice 10"), "{}", stderr(&o));
-    assert_eq!(details()["nice"], 10);
+    let o = wtm(&["priority", &pid, "idle"]);
+    assert!(stdout(&o).contains(": nice 19"), "{}", stderr(&o));
+    assert_eq!(details()["nice"], 19);
     let before = details()["cpus"].as_str().unwrap().to_owned();
     let o = wtm(&["affinity", &pid]);
     assert!(stdout(&o).ends_with(&format!(": CPUs {before}\n")));

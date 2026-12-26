@@ -300,14 +300,15 @@ mod tests {
         }
     }
 
-    /// Lowering the priority of one's own child needs no rights.
+    /// Lowering the priority of one's own child to the last one never needs
+    /// rights, whatever it was.
     #[test]
     fn changes_every_thread() {
         let (child, h) = sleeper();
         let read = |file: &str| procfs::read(&format!("/proc/{}/{file}", child.0.id())).unwrap();
-        h.set_nice(10).unwrap();
-        assert_eq!(h.threads().unwrap(), [(10, child.0.id())]);
-        assert_eq!(h.nice().unwrap(), (10, 10));
+        h.set_nice(19).unwrap();
+        assert_eq!(h.threads().unwrap(), [(19, child.0.id())]);
+        assert_eq!(h.nice().unwrap(), (19, 19));
         let allowed = |text: &str| procfs::value(text, "Cpus_allowed_list").map(str::to_owned);
         let first = allowed(&read("status")).unwrap();
         let first = first.split(['-', ',']).next().unwrap().to_owned();

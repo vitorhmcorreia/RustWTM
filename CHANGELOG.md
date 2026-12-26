@@ -10,9 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - **Linux, second step**: `wtm kill`, `suspend`, `resume`, `free-port`,
   `priority` and `affinity` act on processes there. `kill` asks a program to
-  end and waits up to 5 seconds; `--force` ends it at once. The system's own
-  services, the desktop, the SSH server and whatever `wtm` itself runs inside
-  are refused, as root too.
+  end and waits up to 5 seconds; `--force` ends it at once. What the system
+  cannot do without (systemd and its core services, D-Bus, the SSH server, the
+  display server, the login screen) and whatever `wtm` itself runs inside are
+  refused, as root too.
   [Details](docs/usage.md#linux)
 - **Linux, first step**: `wtm list`, `top`, `info` and `ports` build and run on
   Linux, reading `/proc` and `/sys`. Commands that Linux does not have yet say
