@@ -305,6 +305,7 @@ mod tests {
         let cores = per_cpu_times().unwrap();
         assert_eq!(cores.len() as u32, logical_cpu_count());
         assert!(cores.iter().all(|c| c.kernel >= c.idle));
-        assert!(net_adapters().unwrap().len() <= MAX_ADAPTERS);
+        let adapters = net_adapters().unwrap();
+        assert!(adapters.iter().all(|a| a.luid > 0 && !a.alias.is_empty()));
     }
 }

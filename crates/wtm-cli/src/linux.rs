@@ -183,10 +183,12 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
                         && (!known || u.known().is_some())
                 };
                 if uses.iter().any(hidden) {
-                    writeln!(
-                        out,
-                        "\nPrograms shown as ? belong to other users: run with sudo to see them."
-                    )?;
+                    let why = if control::reads_all_users() {
+                        "No program holds the ports shown with ?; the kernel itself may."
+                    } else {
+                        "Programs shown as ? belong to other users: run with sudo to see them."
+                    };
+                    writeln!(out, "\n{why}")?;
                 }
             }
         }
@@ -204,10 +206,17 @@ pub fn mark_unmeasured(row: &mut serde_json::Value, p: &ProcessInfo) {
     for pool in ["paged_pool", "nonpaged_pool"] {
         row["memory"][pool] = Null;
     }
-    if !table::disk_measured(p) {
+    if table::disk_measured(p) {
+        for field in ["other", "other_bytes"] {
+            row["io"][field] = Null;
+        }
+    } else {
         for field in ["io", "io_read_rate", "io_write_rate"] {
             row[field] = Null;
         }
+    }
+    if !table::handles_measured(p) {
+        row["handle_count"] = Null;
     }
 }
 
@@ -297,7 +306,14 @@ pub fn describe(
             ),
         ),
         ("Threads", p.thread_count.to_string()),
-        ("Open files", p.handle_count.to_string()),
+        (
+            "Open files",
+            if table::handles_measured(p) {
+                p.handle_count.to_string()
+            } else {
+                na()
+            },
+        ),
     ];
     match details {
         Ok(d) => lines.extend([

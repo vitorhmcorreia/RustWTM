@@ -171,6 +171,15 @@ mod tests {
             first.iter().all(|d| d.read_rate == 0.0),
             "no interval yet: no rates"
         );
+        for entry in std::fs::read_dir("/sys/block").into_iter().flatten() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().replace('!', "/");
+            assert_eq!(
+                first.iter().any(|d| d.name == name),
+                entry.path().join("device").exists(),
+                "{name}"
+            );
+        }
         std::thread::sleep(std::time::Duration::from_millis(60));
         for d in s.sample().unwrap() {
             assert!(!d.name.starts_with("loop") && !d.name.starts_with("dm-"));

@@ -69,6 +69,18 @@ pub fn reads_all_users() -> bool {
     })
 }
 
+/// Whether this program may read the I/O counters of `pid`.
+pub fn reads_io(pid: u32) -> bool {
+    procfs::read(&format!("/proc/{pid}/io")).is_ok()
+}
+
+/// Whether the open files of `pid` can be counted: Linux tells the number
+/// since 6.2; before, only one's own processes can be listed.
+pub fn counts_open_files(pid: u32) -> bool {
+    std::fs::metadata("/proc/self/fd").is_ok_and(|m| m.len() > 0)
+        || std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok()
+}
+
 /// The parent of all kernel threads.
 const KTHREADD: u32 = 2;
 

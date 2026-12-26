@@ -18,6 +18,15 @@ fn owner_known(pid: u32) -> bool {
     pid != 0 || cfg!(windows)
 }
 
+/// The TCP clients of `u`, whose program is `name`; `None` when unknown.
+/// Docker on Linux passes most connections straight into the container,
+/// where the host does not see them; without the program's name, no
+/// connections may mean just that.
+fn clients(u: &PortUse, name: Option<&str>) -> Option<usize> {
+    let seen = cfg!(windows) || name.map_or(u.connections > 0, |n| n != "docker-proxy");
+    (u.protocol == Protocol::Tcp && seen).then_some(u.connections)
+}
+
 /// The ports [`render`] and [`json`] show.
 fn shown(uses: &[PortUse], udp: bool, known: bool) -> Vec<&PortUse> {
     uses.iter()
@@ -40,7 +49,7 @@ pub fn json(uses: &[PortUse], procs: &[ProcessInfo], udp: bool, known: bool) -> 
                 "create_time": p.map(|p| p.create_time),
                 "known_as": u.known().map(|k| k.service),
                 "reach": u.exposure().label(),
-                "clients": (u.protocol == Protocol::Tcp).then_some(u.connections),
+                "clients": clients(u, p.map(|p| p.name.as_str())),
                 "addresses": u.addresses.iter().map(ToString::to_string).collect::<Vec<_>>(),
             })
         })
@@ -66,9 +75,9 @@ pub fn render(
         "PORT", "PROTO", "PID", "PROGRAM", "KNOWN AS", "REACH", "CLIENTS"
     )?;
     for u in shown {
-        let name = process(procs, u.pid).map_or("?", |p| p.name.as_str());
+        let name = process(procs, u.pid).map(|p| p.name.as_str());
         let clients = match u.protocol {
-            Protocol::Tcp => u.connections.to_string(),
+            Protocol::Tcp => clients(u, name).map_or_else(|| "-".into(), |n| n.to_string()),
             Protocol::Udp => String::new(),
         };
         writeln!(
@@ -81,7 +90,7 @@ pub fn render(
             } else {
                 "-".into()
             },
-            name,
+            name.unwrap_or("?"),
             u.known().map_or("", |k| k.service),
             u.exposure().label(),
             clients,
@@ -230,6 +239,22 @@ mod tests {
         assert!(!known.contains("41000"), "{known}");
         let none = text(|o| render(&[], &[], false, false, o).unwrap());
         assert_eq!(none.trim(), "No listening ports.");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn clients_the_host_cannot_see_are_unknown() {
+        let mut u = uses().swap_remove(0);
+        assert_eq!(clients(&u, Some("sshd")), Some(0));
+        assert_eq!(clients(&u, Some("docker-proxy")), None);
+        assert_eq!(clients(&u, None), None, "perhaps docker-proxy");
+        u.connections = 2;
+        assert_eq!(clients(&u, None), Some(2));
+        let docker = [proc(u.pid, "docker-proxy")];
+        let rows = json(std::slice::from_ref(&u), &docker, false, false);
+        assert!(rows[0]["clients"].is_null(), "{rows}");
+        let table = text(|o| render(&[u], &docker, false, false, o).unwrap());
+        assert!(table.contains("      -  "), "{table}");
     }
 
     #[test]

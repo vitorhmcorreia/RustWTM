@@ -9,10 +9,31 @@ const NET_WIDTH: usize = 11;
 const GPU_MEASURED: bool = cfg!(windows);
 
 /// Whether `p`'s disk use is known. Linux tells it for other users'
-/// processes only to root; those come without any I/O at all, which no
-/// program that has started can have.
+/// processes only to root; those come without any I/O at all, as does one
+/// that did nothing yet.
 pub fn disk_measured(p: &ProcessInfo) -> bool {
-    cfg!(windows) || p.io != wtm_core::IoTotals::default()
+    #[cfg(target_os = "linux")]
+    if p.io == wtm_core::IoTotals::default() {
+        return wtm_core::control::reads_io(p.pid);
+    }
+    let _ = p;
+    true
+}
+
+/// Whether `p`'s number of handles (on Linux: open files) is known.
+pub fn handles_measured(p: &ProcessInfo) -> bool {
+    #[cfg(target_os = "linux")]
+    if p.handle_count == 0 {
+        return wtm_core::control::counts_open_files(p.pid);
+    }
+    let _ = p;
+    true
+}
+
+/// Whether the disks' totals are known: on Linux they are the sum of the
+/// physical disks, and a container or virtual machine may show none.
+pub fn disk_totals_measured(s: &SystemStats) -> bool {
+    cfg!(windows) || !s.disks.is_empty()
 }
 
 /// Width before NAME; the NET/s column appears only when per-process
@@ -57,14 +78,18 @@ pub fn row(p: &ProcessInfo, width: usize, net: bool) -> String {
     } else {
         "-".to_owned()
     };
+    let handles = if handles_measured(p) {
+        p.handle_count.to_string()
+    } else {
+        "-".to_owned()
+    };
     format!(
-        "{:>7} {:>7} {:>6.1} {gpu:>6} {:>10} {:>5} {:>7} {disk:>10}{net}  {}",
+        "{:>7} {:>7} {:>6.1} {gpu:>6} {:>10} {:>5} {handles:>7} {disk:>10}{net}  {}",
         p.pid,
         p.parent_pid,
         clean_pct(p.cpu_percent),
         bytes(p.private_working_set as f64),
         p.thread_count,
-        p.handle_count,
         name
     )
 }
@@ -130,13 +155,19 @@ pub fn io_summary(s: &SystemStats) -> String {
     } else {
         "n/a".to_owned()
     };
+    let disk = if disk_totals_measured(s) {
+        format!(
+            "read {}/s write {}/s (busiest {busiest_disk:.0}% active)",
+            bytes(s.io_read_rate),
+            bytes(s.io_write_rate),
+        )
+    } else {
+        "n/a".to_owned()
+    };
     format!(
-        "GPU {gpu}   Network down {}/s up {}/s   Disk read {}/s write {}/s (busiest {:.0}% active)",
+        "GPU {gpu}   Network down {}/s up {}/s   Disk {disk}",
         bytes(s.net_rx_rate),
         bytes(s.net_tx_rate),
-        bytes(s.io_read_rate),
-        bytes(s.io_write_rate),
-        busiest_disk
     )
 }
 

@@ -89,16 +89,21 @@ The columns keep their Windows meaning as far as Linux has it:
 |---|---|
 | CPU% | Share of the whole machine, as on Windows: `top`'s figure divided by the processor count |
 | MEMORY | Resident memory no file backs (`RssAnon`); `info` also shows the full resident size |
-| HANDLES | Open files; for other users' processes this needs Linux 6.2 or later |
-| DISK/s | What the process sent to storage; other users' processes need root and show `-` without it |
-| Disk totals | The physical disks' own counters, so complete without root |
+| HANDLES | Open files; before Linux 6.2 other users' processes need root and show `-` without it |
+| DISK/s | What the process read from and wrote to storage; other users' processes need root and show `-` without it |
+| Disk totals | The physical disks' own counters, so complete without root; `n/a` where none is visible |
 | Network | Physical adapters; bridges and tunnels count only where there is nothing else |
 | GPU, network per process | Not measured yet: `n/a` or `-`, and `null` in JSON |
 
-`wtm ports` lists every port of the host. The program behind another user's
-port is known only to root (`?` otherwise), and ports inside containers are
-listed only where the host publishes them. A port that systemd opened for a
-service shows the service once it runs, and `systemd` until then.
+`wtm ports` lists every TCP port of the host, and UDP ones with `--udp`. The
+program behind another user's port is known only to root (`?` otherwise), and
+ports inside containers are listed only where the host publishes them. CLIENTS
+shows `-` where the host cannot tell: Docker passes connections straight into
+the container. A port that systemd opened for a service shows the service once
+it runs, and `systemd` until then.
+
+Programs carry the name the kernel has for them, as in `ps`; Node.js programs
+may show as `MainThread`.
 
 ## Service
 

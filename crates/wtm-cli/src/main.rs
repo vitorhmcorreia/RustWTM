@@ -712,6 +712,10 @@ fn list_json(
     #[cfg(target_os = "linux")]
     {
         value["system"]["gpu_percent"] = serde_json::Value::Null;
+        if !table::disk_totals_measured(&snap.system) {
+            value["system"]["io_read_rate"] = serde_json::Value::Null;
+            value["system"]["io_write_rate"] = serde_json::Value::Null;
+        }
     }
     if let Some(rows) = value
         .get_mut("processes")

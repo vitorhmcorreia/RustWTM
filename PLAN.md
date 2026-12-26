@@ -15,7 +15,7 @@ processes from running at all.
 | Scope | Single local machine (no remote management) |
 | Process blocking | ETW start-trace + IFEO first; kernel driver deferred (optional, Phase 8) |
 | Win32 bindings | `windows` crate (official), all `unsafe` confined to `wtm-sys` |
-| Linux | In stages beside the Windows code (`linux/` folders, chosen with `cfg`): first a read-only `wtm list`, `top`, `info` and `ports`; process control, the service and the GUI stay Windows-only |
+| Linux | In stages beside the Windows code (`linux/` folders, chosen with `cfg`): first a read-only `wtm list`, `top`, `info` and `ports`; process control, the service and the GUI are later stages, Windows-only until then |
 
 ## Architecture
 

@@ -82,10 +82,15 @@ fn what_is_not_measured_is_null() {
     assert!(row["memory"]["paged_pool"].is_null());
     assert!(row["memory"]["page_faults"].is_u64());
     assert!(row["io"]["reads"].is_u64(), "own process: readable");
+    assert!(row["io"]["other"].is_null() && row["io"]["other_bytes"].is_null());
+    assert!(row["handle_count"].is_u64());
     assert_eq!(row["command_line"], "cmd");
 
     let mut other = snap.processes.remove(0);
     other.io = Default::default();
+    let line = crate::table::row(&other, usize::MAX, false);
+    assert!(line.contains(" 0 B  "), "readable, did nothing: {line}");
+    other.pid = u32::MAX;
     let mut row = serde_json::to_value(&other).unwrap();
     mark_unmeasured(&mut row, &other);
     assert!(row["io"].is_null() && row["io_read_rate"].is_null());
@@ -94,6 +99,12 @@ fn what_is_not_measured_is_null() {
         !line.contains(" B  "),
         "no 0 B for unknown disk use: {line}"
     );
+
+    assert!(!snap.system.disks.is_empty() || value["system"]["io_read_rate"].is_null());
+    snap.system.disks.clear();
+    let value = list_json(&snap, false, |_| None).unwrap();
+    assert!(value["system"]["io_read_rate"].is_null());
+    assert!(crate::table::io_summary(&snap.system).ends_with("Disk n/a"));
 }
 
 #[test]

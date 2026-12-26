@@ -231,13 +231,27 @@ fn listener_for(
     let tcp = Protocol::Tcp as u8;
     uses.range_mut((local.port(), tcp, 0)..=(local.port(), tcp, u32::MAX))
         .map(|(_, u)| u)
-        .filter(|u| {
-            u.addresses
-                .iter()
-                .any(|a| *a == local.ip() || a.is_unspecified())
+        .filter_map(|u| {
+            let fit = |a| address_fit(a, local.ip());
+            Some((u.addresses.iter().filter_map(fit).min()?, u))
         })
-        // One listening on just this address goes before one on all.
-        .min_by_key(|u| !u.addresses.contains(&local.ip()))
+        .min_by_key(|(fit, _)| *fit)
+        .map(|(_, u)| u)
+}
+
+/// How closely a listener on `listening` fits a connection to `to`: 0 for
+/// just this address, then all of its family; `None` when it cannot be.
+/// `::` takes IPv4 too where nothing listens on `0.0.0.0`.
+fn address_fit(listening: &IpAddr, to: IpAddr) -> Option<u8> {
+    if *listening == to {
+        Some(0)
+    } else if !listening.is_unspecified() {
+        None
+    } else if listening.is_ipv4() == to.is_ipv4() {
+        Some(1)
+    } else {
+        listening.is_ipv6().then_some(2)
+    }
 }
 
 /// The processes that hold `port` open for listening (TCP) or bound (UDP);
@@ -384,6 +398,16 @@ mod tests {
             tcp("127.0.0.1:631", TcpState::Listen, 30),
             tcp("192.168.1.5:631", TcpState::Established, 903),
             tcp("192.168.1.5:50000", TcpState::Established, 904),
+            // One process for each family, and one for both.
+            tcp("0.0.0.0:70", TcpState::Listen, 40),
+            tcp("[::]:70", TcpState::Listen, 41),
+            tcp("[::1]:70", TcpState::Established, 905),
+            tcp("[::1]:70", TcpState::Established, 906),
+            tcp("127.0.0.1:70", TcpState::Established, 907),
+            tcp("[::]:80", TcpState::Listen, 50),
+            tcp("127.0.0.1:80", TcpState::Established, 908),
+            tcp("0.0.0.0:90", TcpState::Listen, 60),
+            tcp("[::1]:90", TcpState::Established, 909),
         ]);
         let clients: Vec<_> = uses
             .iter()
@@ -391,7 +415,16 @@ mod tests {
             .collect();
         assert_eq!(
             clients,
-            [(22, 10, 2), (53, 20, 0), (53, 21, 1), (631, 30, 0)]
+            [
+                (22, 10, 2),
+                (53, 20, 0),
+                (53, 21, 1),
+                (70, 40, 1),
+                (70, 41, 2),
+                (80, 50, 1),
+                (90, 60, 0),
+                (631, 30, 0)
+            ]
         );
     }
 

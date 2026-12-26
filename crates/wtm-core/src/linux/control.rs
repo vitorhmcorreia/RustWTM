@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use wtm_sys::inspect;
-pub use wtm_sys::inspect::reads_all_users;
+pub use wtm_sys::inspect::{counts_open_files, reads_all_users, reads_io};
 
 use crate::ProcessInfo;
 
