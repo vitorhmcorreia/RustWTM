@@ -128,7 +128,8 @@ impl Default for GovernorConfig {
             exempt: vec!["explorer.exe".into(), "Taskmgr.exe".into()],
             #[cfg(target_os = "linux")]
             exempt: Vec::new(),
-            protect_foreground: true,
+            // The app in use is not known on Linux yet.
+            protect_foreground: cfg!(windows),
         }
     }
 }

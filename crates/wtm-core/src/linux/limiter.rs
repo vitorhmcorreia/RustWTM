@@ -113,22 +113,26 @@ impl Limiter {
     }
 
     /// Puts back the caps systemd switched off. Returns the processes that
-    /// needed it, and those whose cap could not be put back; a process that
-    /// has ended is neither.
+    /// needed it, and those whose cap could not be put back: they are no
+    /// longer limited. A process that has ended is neither.
     pub fn hold(&mut self) -> Vec<(ProcessRef, ControlResult<()>)> {
         self.ended.retain(|cap| cap.lift().is_err());
         let mut acted = Vec::new();
         let mut lost = Vec::new();
         for c in self.caps.values() {
             match c.cap.hold(c.target.pid) {
-                Ok(Held::Yes) => {}
+                Ok(Held::Yes | Held::Ended) => {}
                 Ok(Held::Restored) => acted.push((c.target.clone(), Ok(()))),
                 Ok(Held::Lost) => lost.push((c.target.clone(), c.percent)),
-                Err(e) if e.is_not_found() => {}
                 Err(e) => {
                     let e = ControlError::from_sys(c.target.pid, e);
                     acted.push((c.target.clone(), Err(e)));
                 }
+            }
+        }
+        for (target, result) in &acted {
+            if result.is_err() {
+                self.forget(target);
             }
         }
         // Moved elsewhere by someone: capped where it is now.
@@ -138,8 +142,14 @@ impl Limiter {
                 cpu_percent: Some(percent),
                 memory_bytes: None,
             };
-            let result = self.apply(&target, limits);
-            acted.push((target, result));
+            match self.apply(&target, limits) {
+                Err(
+                    ControlError::NotFound { .. }
+                    | ControlError::Stale { .. }
+                    | ControlError::Ended { .. },
+                ) => {}
+                result => acted.push((target, result)),
+            }
         }
         acted
     }

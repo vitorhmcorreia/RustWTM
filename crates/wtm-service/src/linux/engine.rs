@@ -1,6 +1,6 @@
 //! The sampling, decision and enforcement loop on Linux.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -74,7 +74,6 @@ struct Engine<'a> {
     governor: Governor,
     rules: RuleEngine,
     executor: Executor,
-    details: Details,
     shared: Arc<Shared>,
     /// Whether some rule acts on processes as they start.
     watch_starts: Arc<AtomicBool>,
@@ -165,7 +164,6 @@ impl<'a> Engine<'a> {
             governor: Governor::new(config.governor.clone()),
             rules: RuleEngine::new(config.rules.clone()),
             executor: Executor::new(config.dry_run, shared.events.clone()),
-            details: Details::default(),
             watch_starts: Arc::new(AtomicBool::new(watches_starts(&config))),
             config,
             config_error,
@@ -223,10 +221,7 @@ impl<'a> Engine<'a> {
     }
 
     fn started(&mut self, started: &[ProcessInfo]) {
-        let details = &mut self.details;
-        let decisions = self
-            .rules
-            .on_started(Instant::now(), started, &mut |p, d| details.get(p, d));
+        let decisions = self.rules.on_started(Instant::now(), started, &mut detail);
         self.execute(&decisions);
     }
 
@@ -246,15 +241,10 @@ impl<'a> Engine<'a> {
         self.executor.forget_exited(&live);
         self.executor.hold_limits();
         self.executor.follow_up_kills(control::PATIENCE);
-        self.details.keep(&live);
 
         let now = Instant::now();
         let mut decisions = self.governor.tick(now, &snap);
-        let details = &mut self.details;
-        decisions.extend(
-            self.rules
-                .tick(now, &snap.processes, &mut |p, d| details.get(p, d)),
-        );
+        decisions.extend(self.rules.tick(now, &snap.processes, &mut detail));
         self.execute(&decisions);
 
         *self
@@ -327,33 +317,13 @@ impl<'a> Engine<'a> {
     }
 }
 
-/// What rules ask about a process, read once per process.
-#[derive(Debug, Default)]
-struct Details {
-    paths: HashMap<(u32, i64), Option<String>>,
-    command_lines: HashMap<(u32, i64), Option<String>>,
-}
-
-impl Details {
-    fn get(&mut self, p: &ProcessInfo, detail: Detail) -> Option<String> {
-        let target = || ProcessRef::from(p);
-        let key = (p.pid, p.create_time);
-        match detail {
-            Detail::Path => self
-                .paths
-                .entry(key)
-                .or_insert_with(|| control::inspect(&target()).ok()?.path),
-            Detail::CommandLine => self
-                .command_lines
-                .entry(key)
-                .or_insert_with(|| control::command_line(&target()).ok()),
-        }
-        .clone()
-    }
-
-    fn keep(&mut self, live: &HashSet<(u32, i64)>) {
-        self.paths.retain(|k, _| live.contains(k));
-        self.command_lines.retain(|k, _| live.contains(k));
+/// What rules ask about a process. Read anew each time: a process that
+/// starts another program in its place (`exec`) stays the same process.
+fn detail(p: &ProcessInfo, detail: Detail) -> Option<String> {
+    let target = ProcessRef::from(p);
+    match detail {
+        Detail::Path => control::path(&target).ok()?,
+        Detail::CommandLine => control::command_line(&target).ok(),
     }
 }
 

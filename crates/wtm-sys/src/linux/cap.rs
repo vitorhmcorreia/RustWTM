@@ -12,6 +12,7 @@
 //! off, and the cap with it. [`CpuCap::hold`] notices and puts it back.
 
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -40,6 +41,8 @@ pub enum Held {
     Restored,
     /// The process is no longer in the group.
     Lost,
+    /// The process has ended.
+    Ended,
 }
 
 /// A group that caps one process and what that process starts.
@@ -67,7 +70,6 @@ impl CpuCap {
             return Err(Error::Refused(DELEGATED));
         }
         check(&unit)?;
-        enable_cpu(root, &unit)?;
         let cap = Self::create(&unit, pid, percent, cpus)?;
         let moved = write(&cap.group.join("cgroup.procs"), &pid.to_string()).and_then(|()| {
             // There is no pidfd for this. That the process still lives
@@ -106,6 +108,9 @@ impl CpuCap {
     }
 
     fn write_max(&self) -> Result<()> {
+        // systemd takes the controller from the slices above as well, where
+        // no other unit needs it.
+        enable_cpu(Path::new(ROOT), &self.unit)?;
         write(&self.unit.join("cgroup.subtree_control"), "+cpu")?;
         write(&self.group.join("cpu.max"), &self.max)
     }
@@ -119,14 +124,28 @@ impl CpuCap {
     /// Checks that `pid` is still in the group and the cap in force, and
     /// puts the cap back where systemd switched it off.
     pub fn hold(&self, pid: u32) -> Result<Held> {
-        let inside = procfs::read(&format!("/proc/{pid}/cgroup"))
-            .and_then(|text| place(&text).map(|p| Path::new(ROOT).join(p) == self.group));
-        match inside {
+        let inside = || match procfs::read(&format!("/proc/{pid}/cgroup")) {
+            Ok(text) => Ok(place(&text).is_ok_and(|p| Path::new(ROOT).join(p) == self.group)),
+            Err(e) => Err(e),
+        };
+        let gone = |e: Error| {
+            if e.is_not_found() {
+                Ok(Held::Ended)
+            } else {
+                Err(e)
+            }
+        };
+        match inside() {
             Ok(true) => {}
             Ok(false) => return Ok(Held::Lost),
-            Err(e) => return Err(e),
+            Err(e) => return gone(e),
         }
-        self.restore()
+        // A file missing in the group is no sign that the process ended:
+        // that is only so when the process itself is no longer found.
+        self.restore().or_else(|e| match inside() {
+            Ok(_) => Err(e),
+            Err(now) => gone(now),
+        })
     }
 
     fn restore(&self) -> Result<Held> {
@@ -167,7 +186,8 @@ fn namespace(path: &str) -> Result<PathBuf> {
 }
 
 /// systemd marks the groups of units with `Delegate=`, which container
-/// engines set too.
+/// engines set too. Before 251 it set only the `trusted` mark, which takes
+/// `CAP_SYS_ADMIN` to read: more than the service has.
 fn delegated(unit: &Path) -> bool {
     let mut value = [0u8; 8];
     ["user.delegate", "trusted.delegate"].iter().any(|name| {
@@ -189,12 +209,16 @@ fn check(unit: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether `group` was made here. The owner tells it from one that a user
+/// gave such a name in a group of their own.
 fn is_cap(group: &Path) -> bool {
-    group
+    let named = group
         .file_name()
         .and_then(|n| n.to_str())
         .and_then(|n| n.strip_prefix(PREFIX))
-        .is_some_and(|pid| pid.parse::<u32>().is_ok())
+        .is_some_and(|pid| pid.parse::<u32>().is_ok());
+    let own = rustix::process::geteuid().as_raw();
+    named && std::fs::metadata(group).is_ok_and(|m| m.uid() == own)
 }
 
 /// The groups directly inside `group`.

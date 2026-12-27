@@ -84,6 +84,14 @@ pub fn counts_open_files(pid: u32) -> bool {
 /// The parent of all kernel threads.
 pub(super) const KTHREADD: u32 = 2;
 
+/// The program file of `pid`; `None` for a kernel thread, or one that may
+/// not be asked.
+pub fn path(pid: u32, create_time: i64) -> Result<Option<String>> {
+    verified(pid, create_time, &mut Vec::new())?;
+    let path = std::fs::read_link(format!("/proc/{pid}/exe"));
+    Ok(path.ok().map(|p| p.to_string_lossy().into_owned()))
+}
+
 fn verified(pid: u32, create_time: i64, buf: &mut Vec<u8>) -> Result<Stat> {
     let stat = Stat::read(pid, buf)?;
     if create_time != 0 && stat.create_time() != create_time {

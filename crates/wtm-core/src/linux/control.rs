@@ -117,6 +117,11 @@ pub fn inspect(target: &ProcessRef) -> ControlResult<ProcessDetails> {
     })
 }
 
+/// The program file of `target`, when it can be told.
+pub fn path(target: &ProcessRef) -> ControlResult<Option<String>> {
+    inspect::path(target.pid, target.create_time).map_err(|e| ControlError::from_sys(target.pid, e))
+}
+
 /// The command line of `target`; empty for a process without one.
 pub fn command_line(target: &ProcessRef) -> ControlResult<String> {
     inspect::command_line(target.pid, target.create_time)

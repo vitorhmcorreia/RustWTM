@@ -22,6 +22,10 @@ pub(crate) fn check(config: &Config) -> Result<(), String> {
     }
     let default = Config::default();
     for (what, untouched) in [
+        (
+            "governor.protect_foreground",
+            !config.governor.protect_foreground,
+        ),
         ("history_days", config.history_days == default.history_days),
         ("block", config.block == default.block),
         ("[insights]", config.insights == default.insights),
@@ -110,6 +114,10 @@ mod tests {
             (
                 rule("when = { gpu_above = 50 }\nactions = [\"suspend\"]"),
                 "gpu_above",
+            ),
+            (
+                "[governor]\nprotect_foreground = true".to_owned(),
+                "protect_foreground",
             ),
             ("[swarm]\nmin_count = 70".to_owned(), "[swarm]"),
             ("history_days = 3".to_owned(), "history_days"),

@@ -42,6 +42,8 @@ impl Drop for Fixture {
         }
         let _ = Command::new("systemctl")
             .args(["stop", "--quiet", &self.unit])
+            .arg(format!("{}-other", self.unit))
+            .stderr(Stdio::null())
             .status();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -61,6 +63,25 @@ impl Fixture {
             dir,
             service: None,
         }
+    }
+
+    /// The group of a second unit, one that manages its groups itself.
+    fn delegated_unit(&self) -> PathBuf {
+        let name = format!("{}-other", self.unit);
+        run(
+            "systemd-run",
+            &[
+                "--quiet",
+                "--collect",
+                "--unit",
+                &name,
+                "-p",
+                "Delegate=yes",
+                "sleep",
+                "300",
+            ],
+        );
+        Path::new("/sys/fs/cgroup/system.slice").join(format!("{name}.service"))
     }
 
     fn socket(&self) -> String {
@@ -169,6 +190,21 @@ fn as_root_caps_through_the_socket_and_takes_them_back() {
         &["set-property", "--runtime", &f.unit, "CPUWeight=90"],
     );
     wait_for("the cap to come back", || (max() == twenty).then_some(()));
+
+    // Where it cannot be capped it is not said to be, and once it is back
+    // the cap is too.
+    let other = f.delegated_unit();
+    let pid = target.pid.to_string();
+    std::fs::write(other.join("cgroup.procs"), &pid).unwrap();
+    wait_for("the cap to be given up", || {
+        (status(&mut client).managed[0].summary == "none").then_some(())
+    });
+    assert!(f.caps().is_empty());
+    std::fs::write(f.group().join("cgroup.procs"), &pid).unwrap();
+    wait_for("the cap to be set again", || {
+        (status(&mut client).managed[0].summary == "CPU ≤ 20.00%").then_some(())
+    });
+    assert_eq!(max(), twenty);
 
     control(&mut client, &target, wtm_ipc::Command::Unlimit);
     assert!(f.caps().is_empty() && status(&mut client).managed.is_empty());

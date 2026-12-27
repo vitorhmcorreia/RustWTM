@@ -110,7 +110,11 @@ fn a_rule_asks_programs_to_end_and_never_forces_them() {
     let mut ready = [0];
     std::io::Read::read_exact(deaf.0.stdout.as_mut().unwrap(), &mut ready).unwrap();
     let t = ProcessRef::from(&process(deaf.0.id()).unwrap());
+    apply(&mut e, Source::Governor, &t, Action::Suspend).unwrap();
     apply(&mut e, Source::Rule, &t, Action::Kill).unwrap();
+    assert!(e.managed().is_empty(), "no longer suspended");
+    e.forget_exited(&HashSet::from([key(&t)]));
+    assert!(!control_state(&t).starts_with("stopped"));
     e.follow_up_kills(Duration::from_secs(60));
     assert_eq!(warnings(&events), 0, "it still has time");
     for _ in 0..2 {

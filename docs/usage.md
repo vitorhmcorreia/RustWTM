@@ -134,7 +134,7 @@ leaves `docker-proxy` alone: stop the container instead.
 ### The service on Linux
 
 It runs the [governor and the rules](configuration.md) and holds CPU caps. It
-needs systemd, control groups v2 and root. There is no package yet:
+needs systemd 251 or later, control groups v2 and root. There is no package yet:
 
 ```sh
 cargo build --locked --release -p wtm-service -p wtm-cli
@@ -162,20 +162,25 @@ sudo wtm limit --list           # everything the service holds back
 - The capped process stays in its systemd unit: the unit's own limits, and
   stopping it, work as before. systemd drops the cap when it reloads or
   changes a unit; the service puts it back within a second or so and logs it.
-- Refused: what the commands above refuse, programs in containers, units that
-  manage control groups themselves (`Delegate=`) and a process that shares
-  another one's cap.
+- Refused: PID 1, kernel threads and the core services listed above, programs
+  in containers, units that manage control groups themselves (`Delegate=`) and
+  a process that shares another one's cap. Your own shell is not refused.
 - The governor lowers the priority of what overloads the machine, then caps it
   at half and at a quarter of what it used. It never raises a program that
-  runs at a low priority already, and gives every thread its own back.
+  runs at a low priority already, and gives every thread its own back. What a
+  program started while it was lowered keeps the low priority.
+- It does not know which app you are using, so it may slow that one down too:
+  name such programs in `exempt`.
 - A rule's `kill` asks the program to end, as `wtm kill` does. One still
   running after 5 seconds is logged, not forced.
 - After a crash of the service its caps are lifted at once. A priority it had
   lowered stays, and so does a program it had suspended (`wtm resume`).
+- The CPU controller stays switched on in the slices a capped program was in,
+  as after `CPUWeight=`: units there share a busy machine unit by unit.
 
-Not there yet, and an error in the configuration: memory caps, app limits,
-efficiency mode, I/O priorities, history, notifications, core placement, game
-mode and program blocking. Only root may ask the service.
+Not there yet, and an error in the configuration: `protect_foreground`, memory
+caps, app limits, efficiency mode, I/O priorities, history, notifications,
+core placement, game mode and program blocking. Only root may ask the service.
 
 To remove it: `sudo systemctl disable --now rustwtm`, then delete the four
 files: the two programs, the unit and `/etc/rustwtm/config.toml`.

@@ -132,6 +132,35 @@ fn a_rule_acts_once_the_dry_run_ends_and_lets_go_with_its_rule() {
 }
 
 #[test]
+fn a_rule_sees_the_program_that_took_a_process_over() {
+    let dir = Dir::new("exec");
+    let paths = dir.paths();
+    let mut engine = Engine::new(&paths, Arc::default()).unwrap();
+    let time = format!("61.{}", std::process::id());
+    configure(
+        &mut engine,
+        &format!(
+            "[governor]\nenabled = false\n[[rule]]\nname = \"r\"\nmatch = {{ path = \"/usr/*\", cmdline = \"sleep {time}\" }}\nactions = [\"suspend\"]\n"
+        ),
+    );
+    // A shell first, then `sleep` as the same process.
+    let mut child = Program::new("sh");
+    child
+        .args(["-c", "read x; exec sleep $1", "sh", &time])
+        .stdin(std::process::Stdio::piped());
+    let mut child = Guard(child.spawn().unwrap());
+    engine.tick(sample());
+    assert!(engine.config_error.is_none(), "{:?}", engine.config_error);
+    let would = |e: &Engine| said(e).iter().any(|m| m.contains("would apply suspend"));
+    assert!(!would(&engine));
+    drop(child.0.stdin.take());
+    wait_for("the rule to see it", || {
+        engine.tick(sample());
+        would(&engine).then_some(())
+    });
+}
+
+#[test]
 fn requests_it_cannot_meet_say_why() {
     let dir = Dir::new("control");
     let paths = dir.paths();

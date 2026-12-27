@@ -63,7 +63,7 @@ Acts when the whole system is overloaded.
 | `step_cooldown_secs` | `5` | Minimum time between two ladder steps for one process. |
 | `ladder` | see below | Escalation steps, applied one at a time. |
 | `exempt` | `["explorer.exe", "Taskmgr.exe"]` | Image-name wildcards never touched. |
-| `protect_foreground` | `true` | Never throttle the app in the foreground and the processes it started (reported by the RustWTM window while it runs). |
+| `protect_foreground` | `true` | Never throttle the app in the foreground and the processes it started (reported by the RustWTM window while it runs). Not on Linux yet: there it is `false`. |
 
 Default ladder:
 

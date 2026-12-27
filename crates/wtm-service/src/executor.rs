@@ -315,6 +315,9 @@ impl Executor {
             if r.is_ok() {
                 let now = std::time::Instant::now();
                 self.asked.entry(key(t)).or_insert((t.clone(), now));
+                // It was let go on to hear the request, and must not be
+                // stopped again before it has acted on it.
+                self.drop_suspension(t);
             }
             #[cfg(windows)]
             if r.is_ok()
@@ -458,10 +461,32 @@ impl Executor {
                 Ok(()) => self
                     .events
                     .info(Some(&t), "CPU cap put back: systemd had taken it off"),
-                Err(e) => self
-                    .events
-                    .warn(Some(&t), format!("the CPU cap is off: {e}")),
+                Err(e) => {
+                    self.events
+                        .warn(Some(&t), format!("the CPU cap is off: {e}"));
+                    // No longer in force, and so tried again.
+                    if let Some(entry) = self.touched.get_mut(&key(&t)) {
+                        entry.applied.cpu_cap = None;
+                        entry.retry.failed();
+                    }
+                }
             }
+        }
+    }
+
+    /// Nobody asks for `t` to be suspended any more, and it runs.
+    #[cfg(target_os = "linux")]
+    fn drop_suspension(&mut self, t: &ProcessRef) {
+        let Some(entry) = self.touched.get_mut(&key(t)) else {
+            return;
+        };
+        entry.applied.suspended = false;
+        entry.actions.retain(|_, list| {
+            list.retain(|a| *a != Action::Suspend);
+            !list.is_empty()
+        });
+        if entry.actions.is_empty() && entry.applied == Effective::default() {
+            self.touched.remove(&key(t));
         }
     }
 

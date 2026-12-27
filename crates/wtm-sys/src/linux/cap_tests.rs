@@ -84,13 +84,30 @@ fn switches_the_controller_on_only_where_it_is_off() {
 }
 
 /// A throwaway systemd unit; stopped, and so gone, at the end.
-struct Unit(String);
+struct Unit {
+    name: String,
+    slice: String,
+}
 
 impl Unit {
     fn start(test: &str, options: &[&str], script: &str) -> Self {
-        let unit = Self(format!("wtm-test-{test}-{}", std::process::id()));
+        Self::start_in("system.slice", test, options, script)
+    }
+
+    fn start_in(slice: &str, test: &str, options: &[&str], script: &str) -> Self {
+        let unit = Self {
+            name: format!("wtm-test-{test}-{}", std::process::id()),
+            slice: slice.into(),
+        };
         let started = Command::new("systemd-run")
-            .args(["--quiet", "--collect", "--unit", &unit.0])
+            .args([
+                "--quiet",
+                "--collect",
+                "--unit",
+                &unit.name,
+                "--slice",
+                slice,
+            ])
             .args(options)
             .args(["sh", "-c", script])
             .status()
@@ -100,7 +117,7 @@ impl Unit {
     }
 
     fn group(&self) -> PathBuf {
-        Path::new(ROOT).join(format!("system.slice/{}.service", self.0))
+        Path::new(ROOT).join(format!("{}/{}.service", self.slice, self.name))
     }
 
     fn pids(&self) -> Vec<u32> {
@@ -127,9 +144,14 @@ impl Unit {
 impl Drop for Unit {
     fn drop(&mut self) {
         let _ = Command::new("systemctl")
-            .args(["stop", "--quiet", &self.0])
+            .args(["stop", "--quiet", &self.name])
             .stderr(std::process::Stdio::null())
             .status();
+        if self.slice != "system.slice" {
+            let _ = Command::new("systemctl")
+                .args(["stop", "--quiet", &self.slice])
+                .status();
+        }
     }
 }
 
@@ -183,7 +205,7 @@ fn as_root_caps_one_process_inside_its_unit() {
     assert_eq!(limit.trim(), (200u64 << 20).to_string());
 
     // What systemd does on `daemon-reload` too, for this unit alone.
-    unit.systemctl(&["set-property", "--runtime", &unit.0, "CPUWeight=90"]);
+    unit.systemctl(&["set-property", "--runtime", &unit.name, "CPUWeight=90"]);
     assert_eq!(cap.hold(busy).unwrap(), Held::Restored);
     assert_eq!(cap.hold(busy).unwrap(), Held::Yes);
     let again = load(busy);
@@ -226,6 +248,28 @@ fn as_root_what_a_capped_process_starts_shares_the_cap_and_is_let_go() {
     assert_eq!(unit.pids().len(), 3);
 }
 
+/// Where no other unit has a CPU setting, systemd takes the controller from
+/// the slice as well as from the unit.
+#[test]
+#[ignore = "needs root and systemd"]
+fn as_root_comes_back_when_the_slice_lost_the_controller_too() {
+    let slice = format!("wtmtest{}.slice", std::process::id());
+    let unit = Unit::start_in(&slice, "slice", &[], "exec sleep 60");
+    let pid = unit.sleeper();
+    let cap = CpuCap::new(&ProcessHandle::open(pid, 0).unwrap(), 20.0, 1).unwrap();
+    let max = || read(&cap.group.join("cpu.max"));
+    for group in [unit.group(), Path::new(ROOT).join(&slice)] {
+        write(&group.join("cgroup.subtree_control"), "-cpu").unwrap();
+    }
+    assert!(max().is_err());
+    assert_eq!(cap.hold(pid).unwrap(), Held::Restored);
+    assert_eq!(max().unwrap().trim(), "20000 100000");
+    unit.systemctl(&["stop", &unit.name]);
+    wait_for("the process to go", || {
+        (cap.hold(pid).unwrap() == Held::Ended).then_some(())
+    });
+}
+
 #[test]
 #[ignore = "needs root and systemd"]
 fn as_root_stopping_the_unit_ends_the_capped_process() {
@@ -233,7 +277,7 @@ fn as_root_stopping_the_unit_ends_the_capped_process() {
     let pid = unit.sleeper();
     let handle = ProcessHandle::open(pid, 0).unwrap();
     let cap = CpuCap::new(&handle, 20.0, 1).unwrap();
-    unit.systemctl(&["stop", &unit.0]);
+    unit.systemctl(&["stop", &unit.name]);
     assert!(handle.wait_exit(Duration::from_secs(10)).unwrap());
     assert!(!cap.group.exists());
     cap.lift().unwrap();

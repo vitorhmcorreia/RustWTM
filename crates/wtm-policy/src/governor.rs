@@ -479,6 +479,7 @@ mod tests {
     fn never_throttles_the_foreground_app_and_releases_it_at_once() {
         let mut g = Governor::new(GovernorConfig {
             sustain_secs: 0,
+            protect_foreground: true,
             ..cfg()
         });
         let now = Instant::now();
