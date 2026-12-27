@@ -40,7 +40,7 @@ Enforcement lives in the service so it keeps working when the GUI is closed.
 | `wtm-core` | Process model, sampler (CPU %, rates), process tree, actions |
 | `wtm-policy` | Rule engine, TOML config, governor and pure decision logic |
 | `wtm-ipc` | Protocol types, named-pipe client/server |
-| `wtm-service` | Windows service, governor, watchdog |
+| `wtm-service` | Windows service, governor, watchdog; on Linux a systemd service with the governor and the rules |
 | `wtm-gui` | egui front-end |
 | `wtm-cli` | `wtm list`, `wtm top`, `wtm kill`, `wtm limit`, ... |
 

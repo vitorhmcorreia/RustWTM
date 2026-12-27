@@ -45,8 +45,8 @@ cargo test $crates
 
 `.github/workflows/linux.yml` runs the same checks on every pull request.
 
-Tests named `as_root_…` set real CPU caps, on systemd units they start and
-stop themselves. They are ignored unless asked for:
+Tests named `as_root_…` set real CPU caps and priorities, on systemd units and
+processes they start and stop themselves. They are ignored unless asked for:
 
 ```sh
 cargo test -p wtm-sys -p wtm-service \

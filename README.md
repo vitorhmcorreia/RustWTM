@@ -124,7 +124,8 @@ elevated app or validate and apply them with `wtm config check` and
 
 The service runs as LocalSystem. Local pipe control requests require an
 elevated administrator and process detail queries run with the caller's
-rights. [Security policy and privilege boundaries](SECURITY.md)
+rights. On Linux it runs as root and only root can use its socket.
+[Security policy and privilege boundaries](SECURITY.md)
 
 ## Development
 

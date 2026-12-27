@@ -1,4 +1,4 @@
-# The RustWTM service on Linux (preview). See "The service" under Linux in
+# The RustWTM service on Linux (preview). See "The service on Linux" in
 # docs/usage.md for how to install, watch and remove it.
 
 [Unit]

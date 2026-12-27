@@ -15,7 +15,9 @@ logical processor busy). On a 16-thread CPU one fully busy core is 6.25%.
 
 On Linux the file is `/etc/rustwtm/config.toml`, a preview has only the
 governor and the rules, names carry no `.exe`, and the log is systemd's
-journal. [What differs there](usage.md#the-service-on-linux)
+journal. Some defaults below differ there (`ladder`, `exempt`): start from the
+file the service writes and check changes with `wtm-service check`.
+[What differs there](usage.md#the-service-on-linux)
 
 ## Top level
 
