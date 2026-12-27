@@ -38,7 +38,7 @@ $bin = 'target/aarch64-pc-windows-msvc/debug'
 The whole workspace does not build on Linux, so name the crates that do:
 
 ```sh
-crates='-p wtm-sys -p wtm-core -p wtm-policy -p wtm-ipc -p wtm-cli'
+crates='-p wtm-sys -p wtm-core -p wtm-policy -p wtm-ipc -p wtm-service -p wtm-cli'
 cargo clippy $crates --all-targets -- -D warnings
 cargo test $crates
 ```

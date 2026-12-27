@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 /// Unwraps one `wtm_ipc::Response` variant, failing the test on any other reply.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 macro_rules! expect_reply {
     ($response:expr, $variant:path) => {
         match $response {
@@ -11,21 +11,45 @@ macro_rules! expect_reply {
     };
 }
 
+#[cfg(windows)]
 mod app_limits;
+#[cfg(windows)]
 mod app_power;
+#[cfg(windows)]
 mod blocker;
+#[cfg(target_os = "linux")]
+#[path = "linux/control.rs"]
+mod control;
+#[cfg(windows)]
+#[path = "windows_control.rs"]
+mod control;
+#[cfg(windows)]
 mod device_keys;
+#[cfg(windows)]
 mod engine;
 mod events;
 mod executor;
+#[cfg(windows)]
 mod hardware;
+#[cfg(windows)]
 mod history;
+#[cfg(windows)]
 mod ipc_server;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
 mod logging;
+#[cfg(windows)]
 mod rescue;
+#[cfg(windows)]
 mod service;
-#[cfg(feature = "telegram")]
+#[cfg(all(windows, feature = "telegram"))]
 mod telegram;
+
+#[cfg(target_os = "linux")]
+fn main() -> anyhow::Result<()> {
+    linux::main()
+}
 
 #[cfg(test)]
 mod test_util {
@@ -44,13 +68,18 @@ mod test_util {
     }
 }
 
+#[cfg(windows)]
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::sync::mpsc::{self, Sender};
 
+#[cfg(windows)]
 use clap::{Parser, Subcommand};
 
+#[cfg(windows)]
 use crate::ipc_server::EngineMsg;
 
+#[cfg(windows)]
 #[derive(Parser)]
 #[command(name = "wtm-service", version, about = "RustWTM governor service")]
 struct Cli {
@@ -58,6 +87,7 @@ struct Cli {
     command: Command,
 }
 
+#[cfg(windows)]
 #[derive(Subcommand)]
 enum Command {
     /// Register as an auto-start Windows service running as LocalSystem (elevated)
@@ -86,6 +116,7 @@ enum Command {
     PrepareInstallDir { dir: PathBuf },
 }
 
+#[cfg(windows)]
 fn main() -> anyhow::Result<()> {
     run(Cli::parse().command, |stop| {
         ctrlc::set_handler(move || {
@@ -97,6 +128,7 @@ fn main() -> anyhow::Result<()> {
 
 /// `on_interrupt` arranges for [`EngineMsg::Stop`] to be sent to the console
 /// engine when the user interrupts it.
+#[cfg(windows)]
 fn run(
     command: Command,
     on_interrupt: impl FnOnce(Sender<EngineMsg>) -> anyhow::Result<()>,
@@ -119,7 +151,7 @@ fn run(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

@@ -388,7 +388,7 @@ pub fn set_priority(target: &ProcessRef, class: PriorityClass) -> ControlResult<
     }
 }
 
-/// The nice value of every thread, to give back with [`restore_nice`].
+/// The nice value of every thread, to give back later.
 pub type NiceValues = Vec<(i32, u32)>;
 
 pub fn nice_values(target: &ProcessRef) -> ControlResult<NiceValues> {
@@ -396,11 +396,15 @@ pub fn nice_values(target: &ProcessRef) -> ControlResult<NiceValues> {
     read.map_err(|e| ControlError::from_sys(target.pid, e))
 }
 
-pub fn restore_nice(target: &ProcessRef, before: &NiceValues) -> ControlResult<()> {
-    let handle = open_controlled(target)?;
-    handle
-        .restore_nice(before)
-        .map_err(|e| ControlError::from_sys(target.pid, e))
+/// Sets each thread's nice value to what `to` makes of the one it had
+/// `before`.
+pub fn renice(
+    target: &ProcessRef,
+    before: &NiceValues,
+    to: impl Fn(i32) -> i32,
+) -> ControlResult<()> {
+    let done = open_controlled(target)?.renice(before, to);
+    done.map_err(|e| ControlError::from_sys(target.pid, e))
 }
 
 /// Lets `target` run on the processors `cpus` only. Returns those it may use

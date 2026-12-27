@@ -112,19 +112,18 @@ impl ProcessHandle {
         self.for_each_thread("setpriority", |tid| setpriority_process(Some(tid), nice))
     }
 
-    /// Gives threads back the nice values `before` that [`threads`] found.
-    /// Those started since then get that of the first, the main thread.
-    ///
-    /// [`threads`]: Self::threads
-    pub fn restore_nice(&self, before: &[(i32, u32)]) -> Result<()> {
+    /// Sets each thread's nice value to what `to` makes of the one it had in
+    /// `before`, an earlier result of [`threads`](Self::threads). Threads
+    /// started since then count as the main one.
+    pub fn renice(&self, before: &[(i32, u32)], to: impl Fn(i32) -> i32) -> Result<()> {
         let main = before.iter().find(|(_, tid)| *tid == self.pid);
-        let Some((fallback, _)) = main.or(before.first()) else {
+        let Some((main, _)) = main.or(before.first()) else {
             return Ok(());
         };
         self.for_each_thread("setpriority", |tid| {
             let raw = tid.as_raw_nonzero().get().unsigned_abs();
             let own = before.iter().find(|(_, t)| *t == raw);
-            setpriority_process(Some(tid), own.map_or(*fallback, |(nice, _)| *nice))
+            setpriority_process(Some(tid), to(own.map_or(*main, |(nice, _)| *nice)))
         })
     }
 

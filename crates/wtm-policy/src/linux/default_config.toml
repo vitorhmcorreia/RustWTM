@@ -30,7 +30,7 @@ step_cooldown_secs = 5
 # Available steps: { priority = "idle" | "below_normal" | "normal" | "above_normal" }
 # (nice 19, 10, 0, -5), { cpu_cap = <percent of machine> },
 # { cpu_cap_relative = <fraction of usage when first throttled> },
-# "suspend", "kill" (at once, without a chance to save).
+# "suspend", "kill" (asks it to end, as `wtm kill` does; never forced).
 ladder = [
     { priority = "below_normal" },
     { cpu_cap_relative = 0.5 },

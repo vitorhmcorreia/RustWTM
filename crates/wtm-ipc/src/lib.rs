@@ -5,7 +5,10 @@
 //! opens with [`Request::Hello`]. Read-only requests are open to interactive
 //! users; [`Request::Control`] requires an elevated administrator.
 //!
-//! On Linux the transport is a Unix socket that only root may open.
+//! On Linux the transport is a Unix socket that only root may open. A process
+//! named in a request must come from the service's own [`Request::Snapshot`]:
+//! each program reckons the time a process started from its own reading of the
+//! clock, and the service takes another time for another process.
 
 #![forbid(unsafe_code)]
 
