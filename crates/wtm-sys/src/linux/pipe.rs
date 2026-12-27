@@ -164,6 +164,7 @@ impl Write for PipeConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, socket};
 
     const WAIT: Duration = Duration::from_secs(30);
 
@@ -208,9 +209,13 @@ mod tests {
         let taken = PipeListener::bind(&path).unwrap_err();
         assert!(matches!(taken, Error::Io { source, .. }
             if source.kind() == io::ErrorKind::AddrInUse));
-        // As a crash leaves it: the file stays, nobody answers.
+        // As a crash leaves it: the file stays, nobody answers. It never
+        // listened: a program that another test starts holds a copy of every
+        // socket for a moment, and a listening one would answer until then.
         std::fs::remove_file(&path).unwrap();
-        drop(UnixListener::bind(&path).unwrap());
+        let dead = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        bind(&dead, &SocketAddrUnix::new(path.as_str()).unwrap()).unwrap();
+        drop(dead);
         let second = PipeListener::bind(&path).unwrap();
         // The first one's end does not take the second one's socket along.
         drop(first);
