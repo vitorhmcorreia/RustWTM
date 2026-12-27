@@ -334,6 +334,10 @@ jobs:
             sha256: 'ba1b30f7aa0cd5be889fe55ce64535a67451e4b3d8912ac530009c5f11fa10a3'
           - baseline: '0.46.3'
             sha256: 'dc6f5b81e8126d7660c77e0ecefd49c628781df4103ccf634d53a0b986cbaab5'
+          - baseline: '0.46.4'
+            sha256: '7b294d2a6cd1dc7674fbec3fb4bed2a7f0134be9d0b03fa21d51536848ff650a'
+          - baseline: '0.46.5'
+            sha256: 'd9bcb6a6d5f9ebcfa84e8e9e66b29b58de40e1f37c0b82c32c9bc7f3d0794faf'
     env:
       BASELINE_VERSION: ${{ matrix.baseline }}
       BASELINE_SHA256: ${{ matrix.sha256 }}
