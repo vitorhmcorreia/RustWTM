@@ -9,13 +9,16 @@
 
 pub mod control;
 pub mod disk;
+pub mod disktrace;
 mod error;
 pub mod gpu;
 pub mod inspect;
 pub mod net;
 pub mod nettrace;
+pub mod pipe;
 pub mod process;
 mod procfs;
+pub mod services;
 pub mod system;
 
 pub use error::{Error, Result};

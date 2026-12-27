@@ -13,7 +13,10 @@ use crate::rules::Rule;
 use crate::swarm::SwarmConfig;
 
 /// Written to disk on first start; parses to `Config::default()`.
+#[cfg(windows)]
 pub const DEFAULT_CONFIG_TOML: &str = include_str!("default_config.toml");
+#[cfg(target_os = "linux")]
+pub const DEFAULT_CONFIG_TOML: &str = include_str!("linux/default_config.toml");
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -116,11 +119,15 @@ impl Default for GovernorConfig {
             step_cooldown_secs: 5,
             ladder: vec![
                 Action::Priority(PriorityLevel::BelowNormal),
+                #[cfg(windows)]
                 Action::EcoQos,
                 Action::CpuCapRelative(0.5),
                 Action::CpuCapRelative(0.25),
             ],
+            #[cfg(windows)]
             exempt: vec!["explorer.exe".into(), "Taskmgr.exe".into()],
+            #[cfg(target_os = "linux")]
+            exempt: Vec::new(),
             protect_foreground: true,
         }
     }
@@ -160,7 +167,10 @@ impl Config {
             path: path.to_owned(),
             source,
         })?;
-        Self::from_toml(&text)
+        let config = Self::from_toml(&text)?;
+        #[cfg(target_os = "linux")]
+        crate::linux::check(&config).map_err(ConfigError::Invalid)?;
+        Ok(config)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -328,6 +338,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn block_names_must_be_plain_unprotected_executables() {
         let config = |name: &str| Config {
             block: vec![name.into()],
@@ -364,6 +375,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn commented_example_rules_are_valid() {
         let start = DEFAULT_CONFIG_TOML.find("# [[rule]]").unwrap();
         let examples: String = DEFAULT_CONFIG_TOML[start..]

@@ -136,8 +136,14 @@ impl Rule {
 }
 
 /// Unrelated programs: a pattern matching all of them matches any program.
+#[cfg(windows)]
 pub(crate) const PROBE_NAMES: [&str; 3] = ["a.exe", "explorer.exe", "zq9-x_y.exe"];
+#[cfg(not(windows))]
+pub(crate) const PROBE_NAMES: [&str; 3] = ["a", "systemd-resolved", "zq9.x_y"];
+#[cfg(windows)]
 const PROBE_PATHS: [&str; 3] = [r"C:\a.exe", r"C:\Windows\explorer.exe", r"D:\zq9\x_y.exe"];
+#[cfg(not(windows))]
+const PROBE_PATHS: [&str; 3] = ["/usr/bin/a", "/opt/zq9/x_y", "/home/u/b.sh"];
 
 /// Whether `pattern` matches every one of `probes`.
 pub(crate) fn matches_every_program(pattern: &str, probes: &[&str]) -> bool {
@@ -452,6 +458,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn unconditional_rule_and_memory_condition() {
         let mut e = RuleEngine::new(vec![
             rule(Some("a.exe"), None, None),
@@ -479,6 +486,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn path_rules_resolve_lazily_and_skip_protected() {
         let mut e = RuleEngine::new(vec![rule(None, Some("c:\\bad\\*"), None)]);
         let mut calls = 0;
@@ -551,6 +559,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn rules_never_end_everything_or_service_hosts() {
         for (name, action) in [
             ("*", Action::Kill),
@@ -654,6 +663,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn ending_every_program_is_refused_however_spelled() {
         let rule = |m: &str| {
             crate::Config::from_toml(&format!(
@@ -676,6 +686,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn match_all_command_lines_do_not_bypass_end_guards() {
         for action in ["kill", "suspend"] {
             for cmdline in ["", "*", "**", "***"] {

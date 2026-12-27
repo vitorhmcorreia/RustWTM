@@ -3,18 +3,20 @@
 //! This is the only crate in the workspace that contains `unsafe` code.
 //!
 //! On Linux, `linux` offers the part of these modules that the command line
-//! needs, under the same names.
+//! and the service need, under the same names.
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Error, Result, control, disk, gpu, inspect, net, nettrace, process, system};
+pub use linux::{
+    Error, Result, control, disk, disktrace, gpu, inspect, net, nettrace, pipe, process, services,
+    system,
+};
 
 #[cfg(windows)]
 pub mod collate;
 #[cfg(windows)]
 pub mod control;
-#[cfg(windows)]
 pub mod cpu;
 #[cfg(windows)]
 pub mod cpu_info;

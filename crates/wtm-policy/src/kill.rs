@@ -494,6 +494,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn panic_targets_follow_the_tree_and_skip_protected_processes() {
         let p = procs(0.0);
         let entries = [
@@ -586,6 +587,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn validates_and_describes_entries() {
         assert!(vitest(Some(50.0)).validate().is_ok());
         for bad in [
@@ -627,6 +629,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn the_documented_examples_are_valid() {
         // The commented [[kill]] blocks of the default configuration.
         let lines: Vec<&str> = crate::DEFAULT_CONFIG_TOML.lines().collect();
@@ -756,6 +759,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn automatic_kill_skips_protected_service_hosts_and_wildcards() {
         let p = proc(10, 1, "node.exe", 80.0);
         let child_svc = proc(20, 10, "wtm-service.exe", 1.0);

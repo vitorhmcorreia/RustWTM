@@ -17,7 +17,6 @@ pub mod diskscan;
 pub mod docker;
 #[cfg(windows)]
 pub mod find;
-#[cfg(windows)]
 pub use wtm_sys::cpu;
 #[cfg(windows)]
 pub mod gui_startup;
@@ -26,7 +25,6 @@ pub mod hardware;
 #[cfg(target_os = "linux")]
 #[path = "linux/hardware.rs"]
 pub mod hardware;
-#[cfg(windows)]
 pub mod incidents;
 #[cfg(windows)]
 pub mod installed;
@@ -53,7 +51,6 @@ pub mod risk;
 mod sampler;
 #[cfg(windows)]
 pub mod startup;
-#[cfg(windows)]
 pub mod startup_impact;
 #[cfg(windows)]
 pub mod task_manager;
@@ -74,7 +71,8 @@ pub use sampler::{Sampler, StartWatcher};
 pub use tree::descendants;
 pub use wtm_sys::disk::DiskUsage;
 #[cfg(windows)]
-pub use wtm_sys::disktrace::{DiskTracer, FileIo};
+pub use wtm_sys::disktrace::DiskTracer;
+pub use wtm_sys::disktrace::FileIo;
 #[cfg(windows)]
 pub use wtm_sys::ending::{EndReport, Holder, why_alive};
 #[cfg(windows)]

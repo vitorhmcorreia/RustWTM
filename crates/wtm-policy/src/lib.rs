@@ -18,6 +18,8 @@ mod governor;
 mod insights;
 mod kill;
 mod limits;
+#[cfg(target_os = "linux")]
+mod linux;
 mod memory_guard;
 mod placement;
 mod presets;

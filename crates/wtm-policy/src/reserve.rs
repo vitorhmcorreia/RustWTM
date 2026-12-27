@@ -241,6 +241,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn confines_ordinary_programs_only() {
         let cfg = ReserveConfig {
             exempt: vec!["obs*.exe".into()],

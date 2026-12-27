@@ -16,7 +16,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The other crates are Windows-only.
-  LINUX_CRATES: -p wtm-sys -p wtm-core -p wtm-cli
+  LINUX_CRATES: -p wtm-sys -p wtm-core -p wtm-policy -p wtm-ipc -p wtm-cli
 
 jobs:
   check:

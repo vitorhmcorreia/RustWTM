@@ -35,12 +35,12 @@ $bin = 'target/aarch64-pc-windows-msvc/debug'
 
 ### Linux
 
-Only `wtm-sys`, `wtm-core` and `wtm-cli` build on Linux, so name them; the
-whole workspace does not:
+The whole workspace does not build on Linux, so name the crates that do:
 
 ```sh
-cargo clippy -p wtm-sys -p wtm-core -p wtm-cli --all-targets -- -D warnings
-cargo test -p wtm-sys -p wtm-core -p wtm-cli
+crates='-p wtm-sys -p wtm-core -p wtm-policy -p wtm-ipc -p wtm-cli'
+cargo clippy $crates --all-targets -- -D warnings
+cargo test $crates
 ```
 
 `.github/workflows/linux.yml` runs the same checks on every pull request.

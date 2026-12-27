@@ -653,6 +653,7 @@ cpu_cores = 4.0
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn each_scope_ignores_protected_ancestors_as_group_root() {
         let procs = [
             p(100, 1, "services.exe", 1),

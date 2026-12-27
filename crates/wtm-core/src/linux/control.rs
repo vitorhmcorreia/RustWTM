@@ -299,7 +299,7 @@ pub fn resume(target: &ProcessRef) -> ControlResult<()> {
 
 /// The priority classes of Windows as nice values. Realtime has none: such a
 /// program can keep everything else, this one included, from running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PriorityClass {
     Idle,
     BelowNormal,
@@ -318,6 +318,42 @@ impl PriorityClass {
             Self::High => -10,
         }
     }
+}
+
+/// Efficiency mode, which Linux does not have. This and the two priorities
+/// below exist because the configuration and the protocol name them; asking
+/// for one is an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EcoQos {
+    SystemManaged,
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum IoPriority {
+    Background,
+    Low,
+    Normal,
+    High,
+    Critical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum MemoryPriority {
+    VeryLow,
+    Low,
+    Medium,
+    BelowNormal,
+    Normal,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Limits {
+    /// Hard cap as a share of total machine CPU, 0 < x <= 100.
+    pub cpu_percent: Option<f32>,
+    /// Always refused on Linux.
+    pub memory_bytes: Option<u64>,
 }
 
 /// What [`set_priority`] did.

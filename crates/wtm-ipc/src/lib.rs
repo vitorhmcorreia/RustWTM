@@ -4,6 +4,8 @@
 //! little-endian `u32` length followed by a postcard-encoded body. The client
 //! opens with [`Request::Hello`]. Read-only requests are open to interactive
 //! users; [`Request::Control`] requires an elevated administrator.
+//!
+//! On Linux the transport is a Unix socket that only root may open.
 
 #![forbid(unsafe_code)]
 
@@ -18,10 +20,19 @@ use wtm_core::control::{EcoQos, Limits, PriorityClass, ProcessDetails, ProcessRe
 use wtm_policy::{AppStats, Finding, MinuteRow, Source};
 use wtm_sys::services::Presence;
 
+#[cfg(windows)]
 pub const PIPE_NAME: &str = r"\\.\pipe\RustWTM";
+/// The service's Unix socket. systemd makes its folder, which only root can
+/// change, so nobody else can serve this name.
+#[cfg(target_os = "linux")]
+pub const PIPE_NAME: &str = "/run/rustwtm/rustwtm.sock";
 
-/// Name of the Windows service that owns [`PIPE_NAME`].
+/// Name of the Windows service, or the systemd unit, that owns
+/// [`PIPE_NAME`].
+#[cfg(windows)]
 pub const SERVICE_NAME: &str = "RustWTM";
+#[cfg(target_os = "linux")]
+pub const SERVICE_NAME: &str = "rustwtm";
 
 /// SYSTEM, Administrators and the pipe's owner (the server's account, which
 /// creates its instances): full; interactive users: what a client needs
@@ -458,7 +469,8 @@ pub struct Client {
 /// Largest frame buffer a [`Client`] keeps between calls.
 const KEPT_BUFFER: usize = 4 << 20;
 
-/// `ERROR_PIPE_BUSY`: all instances are momentarily in use.
+/// `ERROR_PIPE_BUSY`: all instances are momentarily in use. Linux has no such
+/// error number, and lets clients queue instead.
 const ERROR_PIPE_BUSY: i32 = 231;
 
 impl Client {
@@ -537,6 +549,12 @@ impl Client {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_service_pipe(name: &str) -> bool {
+    name == PIPE_NAME
+}
+
+#[cfg(windows)]
 fn is_service_pipe(name: &str) -> bool {
     let norm = name.replace('/', "\\").to_ascii_lowercase();
     let tail = norm
@@ -718,13 +736,34 @@ mod tests {
 
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::thread::JoinHandle;
+    #[cfg(windows)]
     use wtm_sys::pipe::PipeListener;
+
+    /// The Linux listener with the calls of the Windows one.
+    #[cfg(target_os = "linux")]
+    struct PipeListener(wtm_sys::pipe::PipeListener);
+
+    #[cfg(target_os = "linux")]
+    impl PipeListener {
+        fn bind(name: &str, _sddl: &str) -> wtm_sys::Result<Self> {
+            wtm_sys::pipe::PipeListener::bind(name).map(Self)
+        }
+
+        fn accept(&mut self) -> wtm_sys::Result<wtm_sys::pipe::PipeConnection> {
+            let client = self.0.accept(Duration::from_secs(30))?;
+            Ok(client.expect("a client within 30 s"))
+        }
+    }
 
     /// A fresh pipe name per test so tests (and a real service) never collide.
     fn pipe_name() -> String {
         static NEXT: AtomicU32 = AtomicU32::new(0);
+        #[cfg(windows)]
+        let folder = r"\\.\pipe\".to_owned();
+        #[cfg(target_os = "linux")]
+        let folder = format!("{}/", std::env::temp_dir().display());
         format!(
-            r"\\.\pipe\wtm-ipc-test-{}-{}",
+            "{folder}wtm-ipc-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         )
@@ -832,6 +871,7 @@ mod tests {
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
     }
 
+    #[cfg(windows)]
     #[test]
     fn connect_gives_up_while_the_pipe_stays_busy() {
         let name = pipe_name();
@@ -842,6 +882,7 @@ mod tests {
         assert_eq!(e.raw_os_error(), Some(ERROR_PIPE_BUSY));
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_pipe_grants_clients_exactly_what_they_open_with() {
         let client = format!("(A;;{:#x};;;IU)", wtm_sys::pipe::CLIENT_ACCESS);
@@ -1059,8 +1100,8 @@ mod tests {
 
     #[test]
     fn failed_large_write_does_not_retain_oversized_client_buffer() {
-        let pipe = format!(r"\\.\pipe\wtm-ipc-buf-cap-{}", std::process::id());
-        let mut listener = wtm_sys::pipe::PipeListener::bind(&pipe, PIPE_SDDL).unwrap();
+        let pipe = pipe_name();
+        let mut listener = listen(&pipe);
         let server = std::thread::spawn(move || {
             let mut conn = listener.accept().unwrap();
             let _hello: Request = read_frame(&mut conn).unwrap();
@@ -1087,6 +1128,14 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_services_own_socket_is_checked_against_it() {
+        assert!(is_service_pipe(PIPE_NAME));
+        assert!(!is_service_pipe("/tmp/rustwtm.sock"));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn recognizes_equivalent_service_pipe_names() {
         for same in [

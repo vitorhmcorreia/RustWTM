@@ -246,6 +246,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn calms_busy_background_apps_while_a_game_runs_and_restores_after() {
         let procs = [
             proc(10, "game.exe", 60.0),
