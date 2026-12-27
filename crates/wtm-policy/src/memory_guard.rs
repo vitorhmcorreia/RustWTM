@@ -210,6 +210,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn trims_the_biggest_background_apps_under_sustained_pressure() {
         let mut g = MemoryGuard::new(MemoryGuardConfig {
             enabled: true,

@@ -2,6 +2,8 @@
 //! a verified client connection, stop and uninstall. Needs elevation and
 //! changes the machine, so it only runs where RUSTWTM_SCM_TESTS is set (CI).
 
+#![cfg(windows)]
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};

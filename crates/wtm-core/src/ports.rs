@@ -192,7 +192,8 @@ pub fn port_uses(conns: &[Connection]) -> Vec<PortUse> {
     for c in conns {
         let listening = match c.protocol {
             Protocol::Tcp => c.state == Some(TcpState::Listen),
-            Protocol::Udp => true,
+            // One with a peer is a client; Windows never tells the peer.
+            Protocol::Udp => c.remote.is_none(),
         };
         if !listening {
             continue;
@@ -214,10 +215,47 @@ pub fn port_uses(conns: &[Connection]) -> Vec<PortUse> {
             let key = (c.local.port(), Protocol::Tcp as u8, c.pid);
             if let Some(u) = uses.get_mut(&key) {
                 u.connections += 1;
+            } else if cfg!(target_os = "linux")
+                && let Some(u) = listener_for(&mut uses, c.local)
+            {
+                u.connections += 1;
             }
         }
     }
     uses.into_values().collect()
+}
+
+/// The TCP listener that `local`, the near end of a connection, came in
+/// through. Servers on Linux often hand each connection to a process of its
+/// own (sshd, smbd, PostgreSQL), so its PID does not lead there.
+fn listener_for(
+    uses: &mut BTreeMap<(u16, u8, u32), PortUse>,
+    local: std::net::SocketAddr,
+) -> Option<&mut PortUse> {
+    let tcp = Protocol::Tcp as u8;
+    uses.range_mut((local.port(), tcp, 0)..=(local.port(), tcp, u32::MAX))
+        .map(|(_, u)| u)
+        .filter_map(|u| {
+            let fit = |a| address_fit(a, local.ip());
+            Some((u.addresses.iter().filter_map(fit).min()?, u))
+        })
+        .min_by_key(|(fit, _)| *fit)
+        .map(|(_, u)| u)
+}
+
+/// How closely a listener on `listening` fits a connection to `to`: 0 for
+/// just this address, then all of its family; `None` when it cannot be.
+/// `::` takes IPv4 too where nothing listens on `0.0.0.0`.
+fn address_fit(listening: &IpAddr, to: IpAddr) -> Option<u8> {
+    if *listening == to {
+        Some(0)
+    } else if !listening.is_unspecified() {
+        None
+    } else if listening.is_ipv4() == to.is_ipv4() {
+        Some(1)
+    } else {
+        listening.is_ipv6().then_some(2)
+    }
 }
 
 /// The processes that hold `port` open for listening (TCP) or bound (UDP);
@@ -256,6 +294,9 @@ pub fn end_blocked(pid: u32, process_name: &str) -> Option<String> {
             ""
         };
         return Some(format!("protected: {reason}{what}"));
+    }
+    if process_name == "docker-proxy" {
+        return Some("it only forwards the port to a container; stop the container instead (`docker ps` shows which)".into());
     }
     process_name
         .eq_ignore_ascii_case("svchost.exe")
@@ -327,6 +368,9 @@ mod tests {
             udp("0.0.0.0:5353", 30),
             udp("0.0.0.0:5353", 31),
         ];
+        let mut client = udp("127.0.0.1:40000", 30);
+        client.remote = "127.0.0.1:53".parse().ok();
+        assert!(port_uses(&[client]).is_empty(), "a UDP client");
         let uses = port_uses(&conns);
         let ports: Vec<(u16, u32)> = uses.iter().map(|u| (u.port, u.pid)).collect();
         assert_eq!(ports, [(3000, 10), (5353, 30), (5353, 31), (5432, 20)]);
@@ -345,6 +389,50 @@ mod tests {
         assert_eq!(uses[3].known().unwrap().service, "PostgreSQL");
         assert_eq!(port_owners(&uses, 5353), [30, 31]);
         assert_eq!(port_owners(&uses, 9999), Vec::<u32>::new());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn connections_handed_to_other_processes_count_for_their_listener() {
+        let uses = port_uses(&[
+            tcp("0.0.0.0:22", TcpState::Listen, 10),
+            tcp("192.168.1.5:22", TcpState::Established, 900),
+            tcp("192.168.1.5:22", TcpState::Established, 901),
+            tcp("0.0.0.0:53", TcpState::Listen, 20),
+            tcp("127.0.0.53:53", TcpState::Listen, 21),
+            tcp("127.0.0.53:53", TcpState::Established, 902),
+            // Another address than the listener's, and no listener at all.
+            tcp("127.0.0.1:631", TcpState::Listen, 30),
+            tcp("192.168.1.5:631", TcpState::Established, 903),
+            tcp("192.168.1.5:50000", TcpState::Established, 904),
+            // One process for each family, and one for both.
+            tcp("0.0.0.0:70", TcpState::Listen, 40),
+            tcp("[::]:70", TcpState::Listen, 41),
+            tcp("[::1]:70", TcpState::Established, 905),
+            tcp("[::1]:70", TcpState::Established, 906),
+            tcp("127.0.0.1:70", TcpState::Established, 907),
+            tcp("[::]:80", TcpState::Listen, 50),
+            tcp("127.0.0.1:80", TcpState::Established, 908),
+            tcp("0.0.0.0:90", TcpState::Listen, 60),
+            tcp("[::1]:90", TcpState::Established, 909),
+        ]);
+        let clients: Vec<_> = uses
+            .iter()
+            .map(|u| (u.port, u.pid, u.connections))
+            .collect();
+        assert_eq!(
+            clients,
+            [
+                (22, 10, 2),
+                (53, 20, 0),
+                (53, 21, 1),
+                (70, 40, 1),
+                (70, 41, 2),
+                (80, 50, 1),
+                (90, 60, 0),
+                (631, 30, 0)
+            ]
+        );
     }
 
     #[test]
@@ -381,6 +469,7 @@ mod tests {
                 .contains("Docker")
         );
         assert!(relay_hint("node.exe").is_none());
+        #[cfg(windows)]
         assert!(end_blocked(4, "System").unwrap().contains("http.sys"));
         assert!(
             end_blocked(900, "svchost.exe")

@@ -1,5 +1,7 @@
 //! Runs the real `wtm` binary against short-lived child processes.
 
+#![cfg(windows)]
+
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};

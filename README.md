@@ -87,6 +87,10 @@ Free, open source and written in Rust. No ads and no usage telemetry.
 Releases are not code-signed yet, so Windows SmartScreen may warn you.
 [Verify a download, use the install script, or uninstall](docs/installation.md).
 
+**Linux**: a preview of the command line and of the service, with CPU caps, the
+governor and rules, can be [built from source](docs/usage.md#linux). The app
+needs Windows.
+
 ## Get started
 
 Open **RustWTM** from the Start Menu. Right-click a process to see available
@@ -109,18 +113,19 @@ elevated app or validate and apply them with `wtm config check` and
 
 | Crate | Purpose |
 |---|---|
-| `wtm-sys` | Safe Win32 and NT API wrappers, the workspace's only `unsafe` crate |
-| `wtm-core` | Windows sampling, inspection, process controls and inventory |
+| `wtm-sys` | Safe Win32 and NT API wrappers, the workspace's only `unsafe` crate; on Linux, `/proc` and `/sys` readers, process signals and CPU caps |
+| `wtm-core` | Sampling, inspection and process controls (Windows, Linux), inventory (Windows) |
 | `wtm-policy` | Policy decisions, rule evaluation, settings and historical analysis |
-| `wtm-ipc` | Local named-pipe protocol and client |
-| `wtm-service` | Windows governor, executor, history and privileged request handlers |
+| `wtm-ipc` | Local named-pipe protocol and client; a Unix socket on Linux |
+| `wtm-service` | Governor and executor (Windows, Linux), history and privileged request handlers (Windows) |
 | `wtm-ai` | Per-user AI provider settings, request construction and adapters |
 | `wtm-gui` | egui desktop app (`rustwtm.exe`) |
 | `wtm-cli` | CLI and local stdio MCP server (`wtm.exe`) |
 
 The service runs as LocalSystem. Local pipe control requests require an
 elevated administrator and process detail queries run with the caller's
-rights. [Security policy and privilege boundaries](SECURITY.md)
+rights. On Linux it runs as root and only root can use its socket.
+[Security policy and privilege boundaries](SECURITY.md)
 
 ## Development
 

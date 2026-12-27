@@ -5,6 +5,37 @@ const PREFIX_WIDTH: usize = 67;
 /// Width the NET/s column adds.
 const NET_WIDTH: usize = 11;
 
+/// GPU load is not read on Linux yet and shows as n/a, not as 0%.
+const GPU_MEASURED: bool = cfg!(windows);
+
+/// Whether `p`'s disk use is known. Linux tells it for other users'
+/// processes only to root; those come without any I/O at all, as does one
+/// that did nothing yet.
+pub fn disk_measured(p: &ProcessInfo) -> bool {
+    #[cfg(target_os = "linux")]
+    if p.io == wtm_core::IoTotals::default() {
+        return wtm_core::control::reads_io(p.pid);
+    }
+    let _ = p;
+    true
+}
+
+/// Whether `p`'s number of handles (on Linux: open files) is known.
+pub fn handles_measured(p: &ProcessInfo) -> bool {
+    #[cfg(target_os = "linux")]
+    if p.handle_count == 0 {
+        return wtm_core::control::counts_open_files(p.pid);
+    }
+    let _ = p;
+    true
+}
+
+/// Whether the disks' totals are known: on Linux they are the sum of the
+/// physical disks, and a container or virtual machine may show none.
+pub fn disk_totals_measured(s: &SystemStats) -> bool {
+    cfg!(windows) || !s.disks.is_empty()
+}
+
 /// Width before NAME; the NET/s column appears only when per-process
 /// network traffic was measured (`net`), since otherwise it would be all 0.
 fn prefix_width(net: bool) -> usize {
@@ -37,16 +68,28 @@ pub fn row(p: &ProcessInfo, width: usize, net: bool) -> String {
     } else {
         String::new()
     };
+    let gpu = if GPU_MEASURED {
+        format!("{:.1}", clean_pct(p.gpu_percent))
+    } else {
+        "-".to_owned()
+    };
+    let disk = if disk_measured(p) {
+        bytes(p.io_rate())
+    } else {
+        "-".to_owned()
+    };
+    let handles = if handles_measured(p) {
+        p.handle_count.to_string()
+    } else {
+        "-".to_owned()
+    };
     format!(
-        "{:>7} {:>7} {:>6.1} {:>6.1} {:>10} {:>5} {:>7} {:>10}{net}  {}",
+        "{:>7} {:>7} {:>6.1} {gpu:>6} {:>10} {:>5} {handles:>7} {disk:>10}{net}  {}",
         p.pid,
         p.parent_pid,
         clean_pct(p.cpu_percent),
-        clean_pct(p.gpu_percent),
         bytes(p.private_working_set as f64),
         p.thread_count,
-        p.handle_count,
-        bytes(p.io_rate()),
         name
     )
 }
@@ -60,6 +103,15 @@ pub fn network_note(net: bool) -> &'static str {
     } else {
         "   per-process network: n/a"
     }
+}
+
+/// Like [`network_note`], when other users' processes show no disk use.
+pub fn disk_note() -> &'static str {
+    #[cfg(target_os = "linux")]
+    if !wtm_core::control::reads_all_users() {
+        return "   per-process disk: yours only (all with sudo)";
+    }
+    ""
 }
 
 /// Width the NAME column is padded to when a command line follows it.
@@ -98,14 +150,24 @@ pub fn io_summary(s: &SystemStats) -> String {
         .iter()
         .map(|d| clean_pct(d.active_percent))
         .fold(0.0f32, f32::max);
+    let gpu = if GPU_MEASURED {
+        format!("{:5.1}%", clean_pct(s.gpu_percent))
+    } else {
+        "n/a".to_owned()
+    };
+    let disk = if disk_totals_measured(s) {
+        format!(
+            "read {}/s write {}/s (busiest {busiest_disk:.0}% active)",
+            bytes(s.io_read_rate),
+            bytes(s.io_write_rate),
+        )
+    } else {
+        "n/a".to_owned()
+    };
     format!(
-        "GPU {:5.1}%   Network down {}/s up {}/s   Disk read {}/s write {}/s (busiest {:.0}% active)",
-        clean_pct(s.gpu_percent),
+        "GPU {gpu}   Network down {}/s up {}/s   Disk {disk}",
         bytes(s.net_rx_rate),
         bytes(s.net_tx_rate),
-        bytes(s.io_read_rate),
-        bytes(s.io_write_rate),
-        busiest_disk
     )
 }
 
@@ -227,13 +289,18 @@ mod tests {
         let sum_line = summary(&s);
         let io_line = io_summary(&s);
         assert!(sum_line.contains("CPU   0.0%"), "{sum_line}");
-        assert!(io_line.contains("GPU   0.0%"), "{io_line}");
+        let gpu = if GPU_MEASURED {
+            "GPU   0.0%"
+        } else {
+            "GPU n/a"
+        };
+        assert!(io_line.contains(gpu), "{io_line}");
         assert!(io_line.contains("busiest 0% active"), "{io_line}");
 
         s.cpu_percent = -5.0;
         s.gpu_percent = f32::NEG_INFINITY;
         assert!(summary(&s).contains("CPU   0.0%"));
-        assert!(io_summary(&s).contains("GPU   0.0%"));
+        assert!(io_summary(&s).contains(gpu));
 
         let p = ProcessInfo {
             io: Default::default(),

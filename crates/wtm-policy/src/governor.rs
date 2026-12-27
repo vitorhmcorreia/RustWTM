@@ -320,6 +320,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn escalates_after_sustain_then_restores_after_recovery() {
         let mut g = Governor::new(cfg());
         let t0 = Instant::now();
@@ -478,6 +479,7 @@ mod tests {
     fn never_throttles_the_foreground_app_and_releases_it_at_once() {
         let mut g = Governor::new(GovernorConfig {
             sustain_secs: 0,
+            protect_foreground: true,
             ..cfg()
         });
         let now = Instant::now();
@@ -540,6 +542,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn governor_never_suspends_or_kills_automatic_end_blocked_processes() {
         let mut g = Governor::new(GovernorConfig {
             sustain_secs: 0,

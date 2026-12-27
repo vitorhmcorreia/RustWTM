@@ -1,0 +1,59 @@
+# RustWTM configuration. Changes are picked up automatically.
+# What the service does shows in its log: journalctl -u rustwtm
+
+# Log what would be done without touching any process.
+# Review the log, then set to false to enforce.
+dry_run = true
+
+# How often processes are sampled.
+sample_interval_ms = 1000
+
+[governor]
+enabled = true
+
+# Overload: system CPU >= high_cpu_percent for sustain_secs.
+high_cpu_percent = 90.0
+sustain_secs = 5
+
+# Recovery: system CPU <= recover_cpu_percent for recover_secs rolls limits back.
+recover_cpu_percent = 70.0
+recover_secs = 15
+
+# Only the top max_offenders processes above offender_min_cpu_percent
+# (share of the whole machine) are acted on.
+offender_min_cpu_percent = 2.0
+max_offenders = 3
+
+# One ladder step per process every step_cooldown_secs while overloaded.
+step_cooldown_secs = 5
+
+# Available steps: { priority = "idle" | "below_normal" | "normal" | "above_normal" }
+# (nice 19, 10, 0, -5), { cpu_cap = <percent of machine> },
+# { cpu_cap_relative = <fraction of usage when first throttled> },
+# "suspend", "kill" (asks it to end, as `wtm kill` does; never forced).
+ladder = [
+    { priority = "below_normal" },
+    { cpu_cap_relative = 0.5 },
+    { cpu_cap_relative = 0.25 },
+]
+
+# Program names (wildcards allowed) the governor never touches, such as
+# ["postgres", "mysqld"]. The core of systemd, D-Bus, the SSH server, the
+# display server and the login screen are always protected.
+exempt = []
+
+# Per-process rules. `match` takes `name`, `path` and `cmdline` (text the
+# command line contains); `when` takes `cpu_above`, `memory_above_mb` and
+# `for_secs`, and is optional (without it the rule fires as soon as the
+# process is seen).
+#
+# [[rule]]
+# name = "Keep the indexer in check"
+# match = { name = "tracker-miner*" }
+# when = { cpu_above = 20, for_secs = 10 }
+# actions = [{ priority = "idle" }, { cpu_cap_relative = 0.5 }]
+#
+# [[rule]]
+# name = "Builds go last"
+# match = { path = "/usr/bin/*", cmdline = "--jobs" }
+# actions = [{ priority = "below_normal" }]

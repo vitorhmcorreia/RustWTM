@@ -1,0 +1,49 @@
+# The RustWTM service on Linux (preview). See "The service on Linux" in
+# docs/usage.md for how to install, watch and remove it.
+
+[Unit]
+Description=RustWTM governor
+Documentation=https://github.com/rustwtm/rustwtm
+
+[Service]
+ExecStart=/usr/local/bin/wtm-service run
+# Takes the caps off that a crash left; there are none after a clean stop.
+ExecStopPost=/usr/local/bin/wtm-service cleanup
+Restart=on-failure
+RestartSec=5
+
+# /etc/rustwtm for the configuration, /run/rustwtm for the socket.
+ConfigurationDirectory=rustwtm
+RuntimeDirectory=rustwtm
+RuntimeDirectoryMode=0700
+
+# It has to get its turn on a busy machine, which is when it is needed.
+CPUWeight=1000
+
+# It acts on every process and on control groups, those of users' own
+# programs included (CAP_DAC_OVERRIDE), and on nothing else: no network, no
+# devices, no other files.
+CapabilityBoundingSet=CAP_KILL CAP_SYS_NICE CAP_SYS_PTRACE CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

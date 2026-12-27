@@ -15,6 +15,7 @@ processes from running at all.
 | Scope | Single local machine (no remote management) |
 | Process blocking | ETW start-trace + IFEO first; kernel driver deferred (optional, Phase 8) |
 | Win32 bindings | `windows` crate (official), all `unsafe` confined to `wtm-sys` |
+| Linux | In stages beside the Windows code (`linux/` folders, chosen with `cfg`): first a read-only `wtm list`, `top`, `info` and `ports`, then process control (`kill`, `suspend`, `resume`, `free-port`, `priority`, `affinity`), then the service (governor, rules, CPU caps through `wtm limit`); the GUI and the rest of the service are later stages, Windows-only until then |
 
 ## Architecture
 
@@ -39,7 +40,7 @@ Enforcement lives in the service so it keeps working when the GUI is closed.
 | `wtm-core` | Process model, sampler (CPU %, rates), process tree, actions |
 | `wtm-policy` | Rule engine, TOML config, governor and pure decision logic |
 | `wtm-ipc` | Protocol types, named-pipe client/server |
-| `wtm-service` | Windows service, governor, watchdog |
+| `wtm-service` | Windows service, governor, watchdog; on Linux a systemd service with the governor and the rules |
 | `wtm-gui` | egui front-end |
 | `wtm-cli` | `wtm list`, `wtm top`, `wtm kill`, `wtm limit`, ... |
 

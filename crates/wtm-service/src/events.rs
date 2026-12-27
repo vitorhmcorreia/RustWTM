@@ -25,6 +25,7 @@ impl EventLog {
     }
 
     /// A warning clients should surface as a desktop notification.
+    #[cfg(windows)]
     pub fn alert(&self, target: Option<&ProcessRef>, message: impl Into<String>) {
         self.record(EventLevel::Warn, target, message.into(), true);
     }

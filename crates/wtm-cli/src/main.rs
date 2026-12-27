@@ -1,15 +1,26 @@
 #![forbid(unsafe_code)]
 
+#[cfg(windows)]
 mod actions;
+#[cfg(windows)]
 mod ai;
+#[cfg(windows)]
 mod config;
+#[cfg(windows)]
 mod cores;
+#[cfg(windows)]
 mod kill;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
 mod mcp;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 mod parse;
 mod ports;
+#[cfg(windows)]
 mod power;
 mod table;
+#[cfg(windows)]
 mod toolkit;
 mod top;
 
@@ -17,10 +28,15 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Parser, Subcommand, ValueEnum};
-use wtm_core::control::{self, EcoQos, PriorityClass};
+use clap::ValueEnum;
+#[cfg(windows)]
+use clap::{Parser, Subcommand};
+use wtm_core::control;
+#[cfg(windows)]
+use wtm_core::control::{EcoQos, PriorityClass};
 use wtm_core::{Sampler, SortKey, sort_processes};
 
+#[cfg(windows)]
 #[derive(Parser)]
 #[command(name = "wtm", version, about = "RustWTM - Windows task manager")]
 struct Cli {
@@ -28,6 +44,7 @@ struct Cli {
     command: Command,
 }
 
+#[cfg(windows)]
 /// Targets are PIDs or image names (`.exe` optional, case-insensitive);
 /// a name applies to every process with that name.
 #[derive(Subcommand)]
@@ -292,6 +309,7 @@ impl From<SortArg> for SortKey {
     }
 }
 
+#[cfg(windows)]
 #[derive(Clone, Copy, ValueEnum)]
 enum PriorityArg {
     Idle,
@@ -302,6 +320,7 @@ enum PriorityArg {
     Realtime,
 }
 
+#[cfg(windows)]
 impl From<PriorityArg> for PriorityClass {
     fn from(p: PriorityArg) -> Self {
         match p {
@@ -315,6 +334,7 @@ impl From<PriorityArg> for PriorityClass {
     }
 }
 
+#[cfg(windows)]
 #[derive(Clone, Copy, ValueEnum)]
 enum EcoArg {
     /// Always throttle (efficiency mode)
@@ -325,6 +345,7 @@ enum EcoArg {
     Auto,
 }
 
+#[cfg(windows)]
 impl From<EcoArg> for EcoQos {
     fn from(e: EcoArg) -> Self {
         match e {
@@ -335,6 +356,7 @@ impl From<EcoArg> for EcoQos {
     }
 }
 
+#[cfg(windows)]
 fn service_connection_message(error: &io::Error) -> String {
     let mismatch = error
         .get_ref()
@@ -351,6 +373,7 @@ fn service_connection_message(error: &io::Error) -> String {
     }
 }
 
+#[cfg(windows)]
 /// Ends the kill list: through the service when this prompt is elevated
 /// (it can end anything), otherwise directly with our own rights.
 fn run_panic(yes: bool) -> anyhow::Result<ExitCode> {
@@ -421,6 +444,12 @@ fn owners_then(
     procs
 }
 
+#[cfg(target_os = "linux")]
+fn main() -> ExitCode {
+    linux::main()
+}
+
+#[cfg(windows)]
 fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     // Lets an elevated prompt control services and other users' processes.
@@ -643,9 +672,10 @@ fn list(
     writeln!(out, "{}", table::summary(&snap.system))?;
     writeln!(
         out,
-        "{}{}",
+        "{}{}{}",
         table::io_summary(&snap.system),
-        table::network_note(net)
+        table::network_note(net),
+        table::disk_note()
     )?;
     if cmdline {
         writeln!(
@@ -677,6 +707,20 @@ fn list_json(
     command_line: impl Fn(&wtm_core::ProcessInfo) -> Option<String>,
 ) -> serde_json::Result<serde_json::Value> {
     let mut value = serde_json::to_value(snap)?;
+    #[cfg(target_os = "linux")]
+    {
+        value["system"]["gpu_percent"] = serde_json::Value::Null;
+        if !table::disk_totals_measured(&snap.system) {
+            value["system"]["io_read_rate"] = serde_json::Value::Null;
+            value["system"]["io_write_rate"] = serde_json::Value::Null;
+        }
+        // Wi-Fi drivers, for one, do not tell their link speed.
+        for (i, adapter) in snap.system.net_adapters.iter().enumerate() {
+            if adapter.link_speed == 0 {
+                value["system"]["net_adapters"][i]["link_speed"] = serde_json::Value::Null;
+            }
+        }
+    }
     if let Some(rows) = value
         .get_mut("processes")
         .and_then(serde_json::Value::as_array_mut)
@@ -689,11 +733,14 @@ fn list_json(
             if cmdline {
                 row["command_line"] = command_line(p).into();
             }
+            #[cfg(target_os = "linux")]
+            linux::mark_unmeasured(row, p);
         }
     }
     Ok(value)
 }
 
+#[cfg(windows)]
 /// Prints the service's history report; `client` is the connection attempt.
 fn history(
     client: io::Result<wtm_ipc::Client>,
@@ -743,7 +790,11 @@ fn history(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
+#[path = "linux_tests.rs"]
+mod tests;
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};

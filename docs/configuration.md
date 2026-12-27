@@ -13,6 +13,12 @@ validates without applying; `wtm config default` prints the commented defaults.
 All CPU percentages are a share of the **whole machine** (100% = every
 logical processor busy). On a 16-thread CPU one fully busy core is 6.25%.
 
+On Linux the file is `/etc/rustwtm/config.toml`, a preview has only the
+governor and the rules, names carry no `.exe`, and the log is systemd's
+journal. Some defaults below differ there (`ladder`, `exempt`): start from the
+file the service writes and check changes with `wtm-service check`.
+[What differs there](usage.md#the-service-on-linux)
+
 ## Top level
 
 | Key | Default | Meaning |
@@ -59,7 +65,7 @@ Acts when the whole system is overloaded.
 | `step_cooldown_secs` | `5` | Minimum time between two ladder steps for one process. |
 | `ladder` | see below | Escalation steps, applied one at a time. |
 | `exempt` | `["explorer.exe", "Taskmgr.exe"]` | Image-name wildcards never touched. |
-| `protect_foreground` | `true` | Never throttle the app in the foreground and the processes it started (reported by the RustWTM window while it runs). |
+| `protect_foreground` | `true` | Never throttle the app in the foreground and the processes it started (reported by the RustWTM window while it runs). Not on Linux yet: there it is `false`. |
 
 Default ladder:
 

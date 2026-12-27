@@ -38,6 +38,23 @@ Only the latest release receives fixes.
   and process creation time, and still use the local caller's rights.
   AI provider requests run in the user's session. [CLI, MCP and AI](docs/usage.md#cli)
 
+## The service on Linux
+
+- It runs as root under systemd, with only the capabilities it needs
+  (`installer/linux/rustwtm.service`): no network, no devices, and the file
+  system read-only except for its own folders and control groups.
+- Its Unix socket is in a folder only root can enter, has mode 0600, and the
+  service also checks the user ID the kernel reports for each client.
+- Only root can write its configuration (`/etc/rustwtm`), and it starts as a
+  dry run. `wtm limit` acts in a dry run too.
+- PID 1, kernel threads and the core services listed in
+  [Linux usage](docs/usage.md#linux) are never throttled, suspended or
+  terminated. That list goes by program name: other services, such as
+  NetworkManager, are not on it, and any program with a listed name is spared.
+- A CPU cap is refused for programs in a control group namespace of their own
+  (containers) and in units marked `Delegate=`.
+- A rule's `kill` sends SIGTERM; the service never sends SIGKILL.
+
 ## Windows security tools
 
 Task Manager replacement and executable blocking write explicit Image File

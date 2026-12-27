@@ -8,12 +8,13 @@
 use std::collections::{HashMap, HashSet};
 use std::mem::discriminant;
 
-use wtm_core::control::{
-    self, EcoQos, IoPriority, Limiter, Limits, MemoryPriority, PriorityClass, ProcessRef,
-};
 use wtm_ipc::Managed;
 use wtm_policy::{Action, Decision, IoLevel, MemoryLevel, PriorityLevel, Source};
 
+use crate::control::{
+    self, EcoQos, IoPriority, Limiter, Limits, MemoryPriority, PriorityClass, ProcessRef,
+    SavedPriority,
+};
 use crate::events::EventLog;
 
 type Key = (u32, i64);
@@ -106,7 +107,7 @@ impl Effective {
 #[derive(Debug)]
 struct Touched {
     target: ProcessRef,
-    original_priority: Option<PriorityClass>,
+    original_priority: Option<SavedPriority>,
     original_eco: Option<EcoQos>,
     original_io: Option<IoPriority>,
     original_memory: Option<MemoryPriority>,
@@ -143,6 +144,9 @@ pub struct Executor {
     limiter: Limiter,
     touched: HashMap<Key, Touched>,
     events: EventLog,
+    /// Processes asked to end, and when; there it is a request.
+    #[cfg(target_os = "linux")]
+    asked: HashMap<Key, (ProcessRef, std::time::Instant)>,
 }
 
 fn key(t: &ProcessRef) -> Key {
@@ -156,6 +160,8 @@ impl Executor {
             limiter: Limiter::new(),
             touched: HashMap::new(),
             events,
+            #[cfg(target_os = "linux")]
+            asked: HashMap::new(),
         }
     }
 
@@ -304,6 +310,16 @@ impl Executor {
             control::trim_memory(t).map_err(|e| e.to_string())
         } else if action == Action::Kill {
             let r = control::kill(t).map_err(|e| e.to_string());
+            // It may still run for a while, or go on: what it had is kept.
+            #[cfg(target_os = "linux")]
+            if r.is_ok() {
+                let now = std::time::Instant::now();
+                self.asked.entry(key(t)).or_insert((t.clone(), now));
+                // It was let go on to hear the request, and must not be
+                // stopped again before it has acted on it.
+                self.drop_suspension(t);
+            }
+            #[cfg(windows)]
             if r.is_ok()
                 && let Some(entry) = self.touched.remove(&key(t))
             {
@@ -437,8 +453,69 @@ impl Executor {
         sources
     }
 
+    /// The caps systemd switched off are put back; says so in the log.
+    #[cfg(target_os = "linux")]
+    pub fn hold_limits(&mut self) {
+        for (t, r) in self.limiter.hold() {
+            match r {
+                Ok(()) => self
+                    .events
+                    .info(Some(&t), "CPU cap put back: systemd had taken it off"),
+                Err(e) => {
+                    self.events
+                        .warn(Some(&t), format!("the CPU cap is off: {e}"));
+                    // No longer in force, and so tried again.
+                    if let Some(entry) = self.touched.get_mut(&key(&t)) {
+                        entry.applied.cpu_cap = None;
+                        entry.retry.failed();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Nobody asks for `t` to be suspended any more, and it runs.
+    #[cfg(target_os = "linux")]
+    fn drop_suspension(&mut self, t: &ProcessRef) {
+        let Some(entry) = self.touched.get_mut(&key(t)) else {
+            return;
+        };
+        entry.applied.suspended = false;
+        entry.actions.retain(|_, list| {
+            list.retain(|a| *a != Action::Suspend);
+            !list.is_empty()
+        });
+        if entry.actions.is_empty() && entry.applied == Effective::default() {
+            self.touched.remove(&key(t));
+        }
+    }
+
+    /// Says so when a process asked to end `patience` ago still runs. It is
+    /// not forced: that is for the user to decide.
+    #[cfg(target_os = "linux")]
+    pub fn follow_up_kills(&mut self, patience: std::time::Duration) {
+        let events = &self.events;
+        self.asked.retain(|_, (t, since)| {
+            if control::inspect(t).is_err() {
+                return false;
+            }
+            let waiting = since.elapsed() < patience;
+            if !waiting {
+                events.warn(
+                    Some(t),
+                    format!(
+                        "asked to end {} seconds ago and still running; not forced",
+                        patience.as_secs()
+                    ),
+                );
+            }
+            waiting
+        });
+    }
+
     /// The user set the priority by hand: it becomes what a later rollback
     /// returns to, so the governor letting go does not undo the user's choice.
+    #[cfg(windows)]
     pub fn manual_priority(&mut self, t: &ProcessRef, priority: PriorityClass) {
         if let Some(entry) = self.touched.get_mut(&key(t)) {
             entry.original_priority = Some(priority);
@@ -446,6 +523,7 @@ impl Executor {
     }
 
     /// Like [`manual_priority`](Self::manual_priority), for efficiency mode.
+    #[cfg(windows)]
     pub fn manual_eco(&mut self, t: &ProcessRef, mode: EcoQos) {
         if let Some(entry) = self.touched.get_mut(&key(t)) {
             entry.original_eco = Some(mode);
@@ -496,8 +574,8 @@ fn reconcile(limiter: &mut Limiter, t: &mut Touched) -> Result<(), String> {
     if (takes_priority || takes_eco || takes_io || takes_memory)
         && let Ok(d) = control::inspect(target)
     {
-        if takes_priority {
-            t.original_priority = d.priority.or(t.original_priority);
+        if takes_priority && d.priority.is_some() {
+            t.original_priority = d.priority;
         }
         if takes_eco {
             t.original_eco = d.eco_qos.or(t.original_eco);
@@ -510,17 +588,15 @@ fn reconcile(limiter: &mut Limiter, t: &mut Touched) -> Result<(), String> {
         }
     }
     if new.priority != old.priority {
-        let priority = new
-            .priority
-            .map(PriorityClass::from)
-            .or(t.original_priority);
-        if let Some(p) = priority {
-            match control::set_priority(target, p) {
-                Ok(()) => t.applied.priority = new.priority,
-                Err(e) => errors.push(e),
-            }
-        } else {
-            t.applied.priority = new.priority;
+        let before = t.original_priority.as_ref();
+        let r = match (new.priority.map(PriorityClass::from), before) {
+            (Some(p), _) => control::change_priority(target, p, before),
+            (None, Some(before)) => control::restore_priority(target, before),
+            (None, None) => Ok(()),
+        };
+        match r {
+            Ok(()) => t.applied.priority = new.priority,
+            Err(e) => errors.push(e),
         }
     }
     if new.eco_qos != old.eco_qos {
@@ -598,7 +674,11 @@ fn reconcile(limiter: &mut Limiter, t: &mut Touched) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
+#[path = "linux/executor_tests.rs"]
+mod tests;
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
@@ -789,7 +869,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod process_tests {
     use super::*;
     use std::os::windows::process::CommandExt;

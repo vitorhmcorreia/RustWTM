@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Linux, third step**: the service runs there under systemd, with the
+  governor and the rules, as a dry run until you change that. `wtm limit`
+  caps the CPU of a running program and what it starts. The cap holds inside
+  the program's own systemd unit, is put back when systemd drops it and goes
+  with the service. A rule's `kill` asks a program to end, as `wtm kill` does,
+  and never forces it. Settings Linux does not have are an error, not ignored.
+  [Details](docs/usage.md#the-service-on-linux)
+- **Linux, second step**: `wtm kill`, `suspend`, `resume`, `free-port`,
+  `priority` and `affinity` act on processes there. `kill` asks a program to
+  end and waits up to 5 seconds; `--force` ends it at once. What the system
+  cannot do without (systemd and its core services, D-Bus, the SSH server, the
+  display server, the login screen) and whatever `wtm` itself runs inside are
+  refused, as root too.
+  [Details](docs/usage.md#linux)
+- **Linux, first step**: `wtm list`, `top`, `info` and `ports` build and run on
+  Linux, reading `/proc` and `/sys`. Commands that Linux does not have yet say
+  so. What Linux does not tell (GPU load, network per process, a Wi-Fi link's
+  speed, other users' disk use without root) shows as unknown, not as zero.
+  [Details](docs/usage.md#linux)
+
 ## [0.46.6] - 2026-12-27
 
 [Release scope and validation](docs/0.46.6-review.md)

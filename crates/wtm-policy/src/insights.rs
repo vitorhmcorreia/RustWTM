@@ -706,6 +706,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn policy_applies_to_all_instances_and_restores_when_cleared() {
         let cfg = InsightsConfig::default();
         let mut p = InsightPolicy::new();
@@ -739,6 +740,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn policy_matches_non_ascii_names_by_lowercase() {
         let cfg = InsightsConfig::default();
         let mut p = InsightPolicy::new();
@@ -874,6 +876,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "names Windows programs and PIDs")]
     fn a_later_finding_reaches_running_instances_and_each_clears_alone() {
         let cfg = InsightsConfig {
             chronic_actions: vec![Action::EcoQos],

@@ -1,8 +1,12 @@
 //! CPU Set topology. Efficiency classes are relative Windows performance tiers,
 //! not vendor model identifiers. All processor indices remain group-relative.
+//! Linux has the types alone: the configuration and the protocol name them.
+#[cfg(windows)]
 use crate::Result;
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, HANDLE};
+#[cfg(windows)]
 use windows::Win32::System::SystemInformation::{
     GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
 };
@@ -156,14 +160,17 @@ impl Topology {
     }
 }
 
+#[cfg(windows)]
 fn invalid() -> crate::Error {
     windows::core::Error::from_hresult(ERROR_INVALID_DATA.to_hresult()).into()
 }
 
+#[cfg(windows)]
 pub fn topology() -> Result<Topology> {
     query(None)
 }
 
+#[cfg(windows)]
 pub(crate) fn query(process: Option<HANDLE>) -> Result<Topology> {
     let mut required = 0u32;
     // SAFETY: null buffer requests its required size; the out-pointer is writable.
@@ -212,6 +219,7 @@ pub(crate) fn query(process: Option<HANDLE>) -> Result<Topology> {
     Err(invalid())
 }
 
+#[cfg(windows)]
 fn decode(bytes: &[u8]) -> Option<Topology> {
     let mut cpus = Vec::new();
     let mut offset = 0;
@@ -251,7 +259,7 @@ fn decode(bytes: &[u8]) -> Option<Topology> {
     (!cpus.is_empty()).then_some(Topology { cpus })
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     fn record(id: u32, group: u16, index: u8, class: u8) -> Vec<u8> {

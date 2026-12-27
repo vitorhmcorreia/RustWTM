@@ -33,6 +33,30 @@ $bin = 'target/aarch64-pc-windows-msvc/debug'
 & "$bin/rustwtm.exe"
 ```
 
+### Linux
+
+The whole workspace does not build on Linux, so name the crates that do:
+
+```sh
+crates='-p wtm-sys -p wtm-core -p wtm-policy -p wtm-ipc -p wtm-service -p wtm-cli'
+cargo clippy $crates --all-targets -- -D warnings
+cargo test $crates
+```
+
+`.github/workflows/linux.yml` runs the same checks on every pull request.
+
+Tests named `as_root_…` set real CPU caps and priorities, on systemd units and
+processes they start and stop themselves. They are ignored unless asked for:
+
+```sh
+cargo test -p wtm-sys -p wtm-service \
+  --config "target.x86_64-unknown-linux-gnu.runner = 'sudo'" -- --ignored as_root
+```
+
+The Linux code is in `linux/` folders beside the Windows modules, under the
+same module names; shared files choose between them with `cfg`. A field that
+Linux cannot measure must read as unknown to the user, never as zero.
+
 ### Tests
 
 Some tests spawn short-lived child processes (`cmd.exe`, `ping.exe`) and
