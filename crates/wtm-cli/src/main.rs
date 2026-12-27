@@ -14,7 +14,7 @@ mod kill;
 mod linux;
 #[cfg(windows)]
 mod mcp;
-#[cfg(windows)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 mod parse;
 mod ports;
 #[cfg(windows)]

@@ -94,7 +94,7 @@ fn errors_are_told_and_fail() {
     let o = wtm(&["info", "no-such-process-xyz"]);
     assert!(!o.status.success());
     assert!(stderr(&o).contains("no process matches"), "{}", stderr(&o));
-    let o = wtm(&["limit", "1"]);
+    let o = wtm(&["trim", "1"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(stderr(&o).contains("not available on Linux"));
     let o = wtm(&["nonsense"]);

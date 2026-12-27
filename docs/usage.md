@@ -76,8 +76,9 @@ Targets are PIDs or image names (`.exe` optional, case-insensitive).
 ### Linux
 
 `wtm list`, `top`, `info`, `ports`, `kill`, `suspend`, `resume`, `free-port`,
-`priority` and `affinity` also run on Linux; the other commands, the app and
-the service exist on Windows alone.
+`priority` and `affinity` also run on Linux, and `limit` with
+[the service](#the-service-on-linux); the other commands and the app exist on
+Windows alone.
 
 ```sh
 cargo build --locked --release -p wtm-cli
@@ -129,6 +130,55 @@ udevd, D-Bus, the SSH server, the display server or compositor and the login
 screen. From systemd on, that list goes by name, so a program of the same name
 in a container is refused too. `resume` works on all of them. `free-port` also
 leaves `docker-proxy` alone: stop the container instead.
+
+### The service on Linux
+
+It runs the [governor and the rules](configuration.md) and holds CPU caps. It
+needs systemd, control groups v2 and root. There is no package yet:
+
+```sh
+cargo build --locked --release -p wtm-service -p wtm-cli
+sudo install target/release/wtm-service target/release/wtm /usr/local/bin/
+sudo install -m 644 installer/linux/rustwtm.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now rustwtm
+journalctl -u rustwtm -f        # what it does, or would do
+```
+
+The first start writes `/etc/rustwtm/config.toml`. **It is a dry run**: the
+service only logs what it would do until you set `dry_run = false`. It reads
+the file again when it changes; `wtm-service check` tells whether it is valid.
+A mistake keeps the previous settings, or a dry run at the start.
+
+```sh
+sudo wtm limit ffmpeg --cpu 25  # of the whole machine, as on Windows
+sudo wtm limit ffmpeg --off
+sudo wtm limit --list           # everything the service holds back
+```
+
+- `wtm limit` acts in a dry run too. A name caps every process of that name,
+  each on its own; what a process starts from then on shares its cap.
+- A cap lasts until you lift it, the process ends or the service stops.
+- The capped process stays in its systemd unit: the unit's own limits, and
+  stopping it, work as before. systemd drops the cap when it reloads or
+  changes a unit; the service puts it back within a second or so and logs it.
+- Refused: what the commands above refuse, programs in containers, units that
+  manage control groups themselves (`Delegate=`) and a process that shares
+  another one's cap.
+- The governor lowers the priority of what overloads the machine, then caps it
+  at half and at a quarter of what it used. It never raises a program that
+  runs at a low priority already, and gives every thread its own back.
+- A rule's `kill` asks the program to end, as `wtm kill` does. One still
+  running after 5 seconds is logged, not forced.
+- After a crash of the service its caps are lifted at once. A priority it had
+  lowered stays, and so does a program it had suspended (`wtm resume`).
+
+Not there yet, and an error in the configuration: memory caps, app limits,
+efficiency mode, I/O priorities, history, notifications, core placement, game
+mode and program blocking. Only root may ask the service.
+
+To remove it: `sudo systemctl disable --now rustwtm`, then delete the four
+files: the two programs, the unit and `/etc/rustwtm/config.toml`.
 
 ## Service
 

@@ -67,9 +67,20 @@ fn parses_the_commands() {
             tree: false
         }
     ));
+    for good in [
+        &["wtm", "limit", "node", "1", "--cpu", "12.5%"][..],
+        &["wtm", "limit", "node", "--off"],
+        &["wtm", "limit", "--list"],
+    ] {
+        assert!(Cli::try_parse_from(good).is_ok(), "{good:?}");
+    }
     for bad in [
         &["wtm", "kill"][..],
         &["wtm", "limit", "1"],
+        &["wtm", "limit", "--cpu", "20"],
+        &["wtm", "limit", "1", "--cpu", "0"],
+        &["wtm", "limit", "1", "--cpu", "20", "--off"],
+        &["wtm", "limit", "1", "--list"],
         &["wtm", "priority", "1", "realtime"],
     ] {
         assert!(Cli::try_parse_from(bad).is_err(), "{bad:?}");

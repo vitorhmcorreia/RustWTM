@@ -15,19 +15,19 @@ path = "src/main.rs"
 
 [dependencies]
 wtm-core.workspace = true
+wtm-ipc.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 serde_json.workspace = true
 
-# For the commands that ask the service or need Windows; Linux has none of them yet.
 [target.'cfg(windows)'.dependencies]
 wtm-ai.workspace = true
-wtm-ipc.workspace = true
 wtm-policy.workspace = true
 ctrlc.workspace = true
 
 [dev-dependencies]
+wtm-policy.workspace = true
 wtm-sys.workspace = true
 
 [build-dependencies]

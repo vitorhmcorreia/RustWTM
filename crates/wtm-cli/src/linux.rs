@@ -1,8 +1,9 @@
 //! The command line on Linux: the commands that read, and those that act on
-//! processes with the user's own rights. What needs the service exists on
-//! Windows alone so far.
+//! processes with the user's own rights. Of what needs the service, only
+//! `limit` exists so far.
 
 mod actions;
+mod limit;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -15,7 +16,7 @@ use wtm_core::{ProcessInfo, Sampler};
 
 use wtm_core::ports::PortUse;
 
-use crate::{SortArg, list, parse_port, port_uses, ports, table, top};
+use crate::{SortArg, list, parse, parse_port, port_uses, ports, table, top};
 #[cfg(test)]
 pub use actions::{cpu_list, hidden_owner, report, still_held};
 
@@ -109,6 +110,23 @@ pub enum Command {
         target: String,
         cpus: Option<String>,
     },
+    /// Cap how much CPU processes and what they start may use; the service
+    /// holds the caps, so it must run (needs root)
+    #[command(group = clap::ArgGroup::new("what").required(true))]
+    Limit {
+        /// Each gets a cap of its own
+        #[arg(required_unless_present = "list")]
+        targets: Vec<String>,
+        /// Share of the whole machine, e.g. `20` or `12.5%`
+        #[arg(long, value_parser = parse::percent, value_name = "PERCENT", group = "what")]
+        cpu: Option<f32>,
+        /// Lift the caps set by hand
+        #[arg(long, group = "what")]
+        off: bool,
+        /// Show everything the service holds back
+        #[arg(long, group = "what", conflicts_with = "targets")]
+        list: bool,
+    },
     /// End whatever keeps a port busy, e.g. `wtm free-port 3000` (preview
     /// without --yes)
     FreePort {
@@ -161,7 +179,6 @@ const WINDOWS_ONLY: &[&str] = &[
     "gui-startup",
     "history",
     "kill-list",
-    "limit",
     "mcp",
     "panic",
     "power",
@@ -244,6 +261,13 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
         Command::Resume { targets } => return actions::resume(&targets),
         Command::Priority { target, class } => return actions::priority(target, class.into()),
         Command::Affinity { target, cpus } => return actions::affinity(target, cpus.as_deref()),
+        // Without `--cpu` and `--off` it is `--list`.
+        Command::Limit {
+            targets, cpu, off, ..
+        } => {
+            let change = cpu.map(limit::Change::Cap);
+            return limit::run(&targets, change.or(off.then_some(limit::Change::Lift)));
+        }
         Command::FreePort { port, yes, tree } => return actions::free_port(port, yes, tree),
         Command::Ports { udp, known, json } => {
             let (uses, procs) = port_uses()?;

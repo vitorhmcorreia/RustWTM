@@ -13,6 +13,10 @@ validates without applying; `wtm config default` prints the commented defaults.
 All CPU percentages are a share of the **whole machine** (100% = every
 logical processor busy). On a 16-thread CPU one fully busy core is 6.25%.
 
+On Linux the file is `/etc/rustwtm/config.toml`, a preview has only the
+governor and the rules, names carry no `.exe`, and the log is systemd's
+journal. [What differs there](usage.md#the-service-on-linux)
+
 ## Top level
 
 | Key | Default | Meaning |
