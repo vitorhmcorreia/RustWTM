@@ -54,6 +54,8 @@ pub enum ControlError {
     Raise { pid: u32, from: i32, to: i32 },
     #[error("process {pid}: none of the chosen processors is available to it")]
     Processors { pid: u32 },
+    #[error("process {pid} is not limited by RustWTM in this session")]
+    NotLimited { pid: u32 },
     #[error("process {pid} no longer exists")]
     NotFound { pid: u32 },
     #[error("process {pid} exited and its PID was reused")]
@@ -386,6 +388,21 @@ pub fn set_priority(target: &ProcessRef, class: PriorityClass) -> ControlResult<
     }
 }
 
+/// The nice value of every thread, to give back with [`restore_nice`].
+pub type NiceValues = Vec<(i32, u32)>;
+
+pub fn nice_values(target: &ProcessRef) -> ControlResult<NiceValues> {
+    let read = open(target)?.threads();
+    read.map_err(|e| ControlError::from_sys(target.pid, e))
+}
+
+pub fn restore_nice(target: &ProcessRef, before: &NiceValues) -> ControlResult<()> {
+    let handle = open_controlled(target)?;
+    handle
+        .restore_nice(before)
+        .map_err(|e| ControlError::from_sys(target.pid, e))
+}
+
 /// Lets `target` run on the processors `cpus` only. Returns those it may use
 /// now, such as `0-3`: its control group may allow fewer.
 pub fn set_cpus(target: &ProcessRef, cpus: &[usize]) -> ControlResult<String> {
@@ -397,6 +414,10 @@ pub fn set_cpus(target: &ProcessRef, cpus: &[usize]) -> ControlResult<String> {
         Err(e) => Err(ControlError::from_sys(pid, e)),
     }
 }
+
+#[path = "limiter.rs"]
+mod limiter;
+pub use limiter::{Limiter, lift_leftovers};
 
 #[cfg(test)]
 #[path = "control_tests.rs"]

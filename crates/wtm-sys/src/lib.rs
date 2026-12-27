@@ -9,8 +9,8 @@
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Error, Result, control, disk, disktrace, gpu, inspect, net, nettrace, pipe, process, services,
-    system,
+    Error, Result, cap, control, disk, disktrace, gpu, inspect, net, nettrace, pipe, process,
+    services, system,
 };
 
 #[cfg(windows)]

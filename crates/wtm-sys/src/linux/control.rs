@@ -49,6 +49,10 @@ impl ProcessHandle {
         })
     }
 
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
     /// The name the kernel has for it, at most 15 bytes.
     pub fn name(&self) -> &str {
         &self.name
@@ -106,6 +110,22 @@ impl ProcessHandle {
     /// keeps one per thread; those started later take over their creator's.
     pub fn set_nice(&self, nice: i32) -> Result<()> {
         self.for_each_thread("setpriority", |tid| setpriority_process(Some(tid), nice))
+    }
+
+    /// Gives threads back the nice values `before` that [`threads`] found.
+    /// Those started since then get that of the first, the main thread.
+    ///
+    /// [`threads`]: Self::threads
+    pub fn restore_nice(&self, before: &[(i32, u32)]) -> Result<()> {
+        let main = before.iter().find(|(_, tid)| *tid == self.pid);
+        let Some((fallback, _)) = main.or(before.first()) else {
+            return Ok(());
+        };
+        self.for_each_thread("setpriority", |tid| {
+            let raw = tid.as_raw_nonzero().get().unsigned_abs();
+            let own = before.iter().find(|(_, t)| *t == raw);
+            setpriority_process(Some(tid), own.map_or(*fallback, |(nice, _)| *nice))
+        })
     }
 
     /// The lowest and the highest nice value among its threads.
@@ -176,7 +196,7 @@ impl ProcessHandle {
     }
 
     /// Nice value and ID of each thread.
-    fn threads(&self) -> Result<Vec<(i32, u32)>> {
+    pub fn threads(&self) -> Result<Vec<(i32, u32)>> {
         let path = format!("/proc/{}/task", self.pid);
         let entries = std::fs::read_dir(&path).map_err(|source| Error::Io {
             path: path.clone(),

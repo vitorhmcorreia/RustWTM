@@ -17,6 +17,10 @@ pub enum Error {
     #[error("{0} is not available on Linux")]
     Unsupported(&'static str),
 
+    /// Possible, but it would do harm there.
+    #[error("{0}")]
+    Refused(&'static str),
+
     #[error("process {pid} exited and its PID now belongs to another process")]
     Reused { pid: u32 },
 }
