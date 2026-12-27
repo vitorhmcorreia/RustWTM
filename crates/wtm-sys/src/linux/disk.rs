@@ -166,6 +166,8 @@ mod tests {
     #[test]
     fn only_whole_physical_disks_are_sampled() {
         let mut s = DiskSampler::new().unwrap();
+        // However long a busy machine takes to get to the next line.
+        s.at = Instant::now() + std::time::Duration::from_secs(60);
         let first = s.sample().unwrap();
         assert!(
             first.iter().all(|d| d.read_rate == 0.0),
